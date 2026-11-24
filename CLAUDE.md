@@ -441,6 +441,8 @@ location = /serviceworker.js {
 navigator.serviceWorker.register('serviceworker.js', { updateViaCache: 'none' })
 ```
 
+**Stale code without a `CACHE_NAME` bump:** the fetch handler was cache-first for everything, so a deploy that skipped `build.sh` never reached installed clients. Navigations and `.html/.js/.json/.css` are now network-first (cache only as the offline fallback); books, images and fonts stay cache-first. Both halves matter: a fresh page booting against cached `src/*.js` is a mixed build.
+
 **Deploy checklist:** Bump `CACHE_NAME` in `serviceworker.js` AND the build string in `Main.js` together on every deploy. The build string is the only visible proof of which version clients are actually running.
 
 ### 16. Reader Toolbar — Layout Shrink When Controls Appear (`BookReader.css`)

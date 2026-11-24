@@ -44,9 +44,9 @@ self.addEventListener('activate', function(event) {
     );
 });
 
-// Cache-first for same-origin GET requests; network-fallback with dynamic caching.
-// This means the first full page load populates the cache; subsequent loads
-// (including offline) are served entirely from cache.
+// Network-first for the page and code (see below); cache-first with dynamic
+// caching for everything else, so books and images load from cache after the
+// first visit. Offline, everything is served from cache.
 self.addEventListener('fetch', function(event) {
     var request = event.request;
 
@@ -59,6 +59,34 @@ self.addEventListener('fetch', function(event) {
     // check through the active SW's fetch handler (violating the spec), so caching
     // this file causes the old SW to permanently serve itself, blocking all updates.
     if (url.pathname.endsWith('/serviceworker.js')) return;
+
+    // The page and the code go to the network first, falling back to the cache
+    // only when offline. Cache-first here meant a deploy that didn't bump
+    // CACHE_NAME never reached installed clients -- and serving just the page
+    // fresh isn't enough, because it would boot against cached src/*.js from the
+    // previous build. Books, images and fonts stay cache-first below: they're big
+    // and don't change between builds.
+    if (request.mode === 'navigate' || /\.(html|js|json|css)$/i.test(url.pathname)) {
+        event.respondWith(
+            fetch(request).then(function(response) {
+                if (response.status === 200) {
+                    var clone = response.clone();
+                    caches.open(CACHE_NAME).then(function(cache) {
+                        // Store navigations as index.html too: that's the entry
+                        // the offline fallback looks up.
+                        cache.put(request.mode === 'navigate' ? './index.html' : request, clone);
+                    });
+                }
+                return response;
+            }).catch(function() {
+                return caches.match(request).then(function(cached) {
+                    if (cached) return cached;
+                    if (request.mode === 'navigate') return caches.match('./index.html');
+                });
+            })
+        );
+        return;
+    }
 
     event.respondWith(
         caches.match(request).then(function(cached) {
