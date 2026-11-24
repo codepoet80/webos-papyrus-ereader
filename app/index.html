@@ -37,12 +37,31 @@
 
 	<link rel="stylesheet" href="enyo/build/enyo-build.css">
 	<link rel="stylesheet" href="enyo/enyo-modern-compat.css">
+	<style>
+		/* iOS blurs the top edge of a home-screen web app; a fixed, text-clipped
+		   strip along that edge stops it. Invisible (background-clip:text with no
+		   text paints nothing) and only present when running standalone. Old
+		   webOS WebKit doesn't know the media query, so it stays display:none. */
+		.remove-blur { display: none; }
+		@media (display-mode: standalone) {
+			.remove-blur {
+				display: block; position: fixed; top: 0; left: 0; right: 0; height: 11px;
+				z-index: 1000; pointer-events: none;
+				background: #000; -webkit-background-clip: text; background-clip: text;
+			}
+		}
+	</style>
 	<script src="enyo/enyo.js" type="text/javascript"></script>
 </head>
 <body style="background-color:#2c1a0e;">
 <script type="text/javascript">
 	try {
 		enyo.create({kind: "ereader.Main"}).renderInto(document.body);
+		// Added after render, not as markup: renderInto replaces <body>'s
+		// contents. A fixed sibling of the app node leaves Enyo's layout alone.
+		var removeBlur = document.createElement("div");
+		removeBlur.className = "remove-blur";
+		document.body.appendChild(removeBlur);
 	} catch(e) {
 		document.body.style.cssText = "background:#fff;color:#c00;padding:20px;font:14px monospace";
 		document.body.innerHTML = "<b>App init failed:</b><br>" + e + "<br><pre>" + (e.stack || "") + "</pre>";

@@ -1344,7 +1344,7 @@ enyo.kind({
 			}
 		} catch (e) {}
 
-		this.$.versionText.setContent($L("Version: ") + version + " (build v214)");
+		this.$.versionText.setContent($L("Version: ") + version + " (build v215)");
 		this.$.aboutPopup.openAtCenter();
 	},
 
