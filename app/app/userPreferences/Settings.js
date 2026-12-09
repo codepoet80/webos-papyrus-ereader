@@ -45,6 +45,13 @@ enyo.kind({
 					]},
 					{kind: "RowGroup", components: [
 						{kind: "HFlexBox", components: [
+							{content: $L("Two-page layout"), flex: 1},
+							{kind: "ToggleButton", name: "twoPageBtn", state: false, onChange: "saveTwoPageChange"},
+						]},
+						{content: $L("Show two pages side by side on wide screens, like an open book."), className: "loginFormDescription"},
+					]},
+					{kind: "RowGroup", components: [
+						{kind: "HFlexBox", components: [
 							{content: $L("Default theme"), flex: 1},
 							{kind: "ListSelector", name: "themeSelector", onChange: "saveThemeChange", items: [
 								{caption: $L("White"), value: 0},
@@ -154,6 +161,7 @@ enyo.kind({
 			this.$.fontSizeSelector.setValue(settings.currentFontSize || 18);
 			this.$.volumeKeysBtn.setState(settings.volumeKeyPageTurn || false);
 			this.$.chapterBreaksBtn.setState(settings.chapterPageBreaks !== false);
+			this.$.twoPageBtn.setState(settings.twoPageLayout === true);
 			this.$.keepScreenOnBtn.setState(settings.keepScreenOnReading || false);
 			this.$.aiFeaturesBtn.setState(settings.enableAIFeatures || false);
 			this.$.syncEnabledBtn.setState(settings.syncEnabled || false);
@@ -200,6 +208,10 @@ enyo.kind({
 
 	saveChapterBreaksChange: function() {
 		this.saveSettings("chapterPageBreaks", this.$.chapterBreaksBtn.getState());
+	},
+
+	saveTwoPageChange: function() {
+		this.saveSettings("twoPageLayout", this.$.twoPageBtn.getState());
 	},
 
 	saveKeepScreenOnChange: function() {

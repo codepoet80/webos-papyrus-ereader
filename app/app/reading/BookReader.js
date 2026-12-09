@@ -641,6 +641,12 @@ enyo.kind({
 		}
 	},
 
+	handleLayoutSettingsChanged: function() {
+		if (this.pluginReady) {
+			this.$.body.relayoutIfNeeded();
+		}
+	},
+
 	goToLocation: function(location) {
 		this.$.body.goToLocation(location);
 	},

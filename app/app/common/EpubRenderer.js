@@ -57,6 +57,16 @@ enyo.kind({
 	preloadToken: 0,     // Incremented to invalidate in-progress preloads
 	preloadActive: false,
 
+	// Two-page (spread) layout - see applyLayoutMode() and the fit* wrappers.
+	// When active, one "page" on screen is two PageFitter pages side by side:
+	// pageFitter.currStart = left page start, currEnd = right page end, so
+	// every position/location consumer (bookmarks, high-water mark, sync,
+	// progress) sees the spread as one page covering both.
+	TWO_PAGE_MIN_WIDTH: 800,  // page-container px; TouchPad landscape = 964
+	SPREAD_GUTTER: 60,        // px between the two pages
+	twoPage: false,
+	spreadPageWidth: 0,       // px width of one page (== container width when single)
+
 	// Components
 	components: [
 		{name: "pageContainer", kind: "Control", className: "epub-page-container"},
@@ -362,6 +372,159 @@ enyo.kind({
 		}
 	},
 
+	/**
+	 * Whether the user has asked for a two-page layout (Settings > Two-page
+	 * layout).  Default OFF.  Only takes effect when the screen is wide - see
+	 * shouldUseTwoPage().
+	 */
+	isTwoPageSettingEnabled: function() {
+		try {
+			var settings = JSON.parse(localStorage.getItem("ereader_settings") || "{}");
+			return settings.twoPageLayout === true;
+		} catch (e) {
+			return false;
+		}
+	},
+
+	shouldUseTwoPage: function(containerWidth) {
+		return this.isTwoPageSettingEnabled() &&
+			containerWidth >= this.TWO_PAGE_MIN_WIDTH &&
+			window.innerWidth > window.innerHeight;
+	},
+
+	/**
+	 * Decide single vs. two-page from the current container size and size the
+	 * measuring (offscreen) nodes to match ONE page, so PageFitter fits text to
+	 * exactly the width it will be shown at.  Idempotent; returns true when the
+	 * mode or page width changed (callers must then drop the page cache).
+	 */
+	applyLayoutMode: function() {
+		var container = this.$.pageContainer.hasNode();
+		if (!container || container.offsetWidth <= 0) return false;
+
+		var W = container.offsetWidth;
+		var twoPage = this.shouldUseTwoPage(W);
+		var pageWidth = twoPage ? Math.floor((W - this.SPREAD_GUTTER) / 2) : W;
+
+		// Keep images inside one page (PageFitter's old fixed cap was 900px,
+		// wider than a single page of a spread).  Set every time: fitters are
+		// recreated per book while the layout state carries over.
+		if (this.pageFitter) this.pageFitter.maxImageWidth = pageWidth;
+		if (this.preloaderFitter) this.preloaderFitter.maxImageWidth = pageWidth;
+
+		if (twoPage === this.twoPage && pageWidth === this.spreadPageWidth) return false;
+		this.twoPage = twoPage;
+		this.spreadPageWidth = pageWidth;
+
+		var sizeOffscreen = function(el) {
+			if (!el) return;
+			// Single mode: back to the stylesheet (width:100% minus 30px padding
+			// each side == the container's width).  Two-page: exactly one page.
+			el.style.width        = twoPage ? pageWidth + "px" : "";
+			el.style.paddingLeft  = twoPage ? "0" : "";
+			el.style.paddingRight = twoPage ? "0" : "";
+		};
+		sizeOffscreen(this.$.offscreen.hasNode());
+		sizeOffscreen(this.$.preloadOffscreen.hasNode());
+
+		this.log("Layout mode: " + (twoPage ? "two-page" : "single") + ", page width " + pageWidth + "px");
+		return true;
+	},
+
+	/**
+	 * Re-check the layout after a settings change; re-render only if it flipped.
+	 */
+	relayoutIfNeeded: function() {
+		if (!this.bookReady) return;
+		if (this.applyLayoutMode()) {
+			this.clearPageCache();
+			this.refreshPageInternal(0);
+		}
+	},
+
+	/**
+	 * Wrap two fitted pages as one spread.  Each half is absolutely positioned
+	 * (see .epub-spread-page in common.css) with an explicit px width - no
+	 * calc(), which webOS's old WebKit lacks.
+	 */
+	composeSpread: function(leftHtml, rightHtml) {
+		var w = this.spreadPageWidth;
+		return '<div class="epub-spread-page epub-spread-left" style="width:' + w + 'px">' + leftHtml + '</div>' +
+		       '<div class="epub-spread-page epub-spread-right" style="width:' + w + 'px">' + (rightHtml || "") + '</div>';
+	},
+
+	// ----------------------------------------
+	// Fit wrappers.  In single mode these are exactly PageFitter's
+	// getCurrPage/getNextPage/getPrevPage.  In two-page mode each fits two
+	// consecutive pages and leaves the fitter at currStart = left start,
+	// currEnd = right end, then calls back with the composed spread (or null
+	// at the book's end/beginning, same contract as PageFitter).
+	// ----------------------------------------
+
+	fitCurr: function(fitter, size, callback) {
+		if (!this.twoPage) { fitter.getCurrPage(size, callback); return; }
+		var self = this;
+		fitter.getCurrPage(size, function(left) {
+			if (left === null) { callback(null); return; }
+			self._fitRightPage(fitter, size, left, callback);
+		});
+	},
+
+	fitNext: function(fitter, size, callback) {
+		if (!this.twoPage) { fitter.getNextPage(size, callback); return; }
+		var self = this;
+		fitter.getNextPage(size, function(left) {
+			if (left === null) { callback(null); return; }
+			self._fitRightPage(fitter, size, left, callback);
+		});
+	},
+
+	fitPrev: function(fitter, size, callback) {
+		if (!this.twoPage) { fitter.getPrevPage(size, callback); return; }
+		var self = this;
+		// Fitting backward from the current spread's start gives the previous
+		// spread's RIGHT page first, then its LEFT page.
+		fitter.getPrevPage(size, function(right) {
+			if (right === null) { callback(null); return; }
+			var rightStart = fitter.currStart;
+			var rightEnd   = fitter.currEnd;
+			if (rightStart <= 0) {
+				// Only one page's worth before us: show the opening spread
+				// fitted forward, so page 1 is on the left.
+				fitter.currStart = 0;
+				self.fitCurr(fitter, size, callback);
+				return;
+			}
+			fitter.getPrevPage(size, function(left) {
+				if (left === null) {
+					fitter.currStart = rightStart;
+					fitter.currEnd   = rightEnd;
+					callback(self.composeSpread(right, ""));
+					return;
+				}
+				fitter.currEnd = rightEnd;   // currStart is already the left page's start
+				callback(self.composeSpread(left, right));
+			});
+		});
+	},
+
+	/**
+	 * Fitter is positioned on the left page; fit the page after it as the
+	 * right page, then restore currStart to the left page's start.
+	 */
+	_fitRightPage: function(fitter, size, leftHtml, callback) {
+		var self = this;
+		var leftStart = fitter.currStart;
+		var leftEnd   = fitter.currEnd;
+		fitter.getNextPage(size, function(right) {
+			if (right === null) {
+				fitter.currEnd = leftEnd;      // end of book: right page is empty
+			}
+			fitter.currStart = leftStart;
+			callback(self.composeSpread(leftHtml, right));
+		});
+	},
+
 	getPageText: function() {
 		var container = this.$.pageContainer.hasNode();
 		if (!container) return "";
@@ -592,7 +755,13 @@ enyo.kind({
 	 * Serves from cache if available; falls back to live PageFitter computation.
 	 */
 	nextPage: function() {
-		if (!this.bookReady || this.isAnimating) return;
+		if (!this.bookReady) return;
+		if (this.isAnimating) {
+			// A tap during a page flip skips straight to its end and turns
+			// again, so fast readers are never held up by the animation.
+			// (During a fade or a page that is still being fitted, ignore it.)
+			if (this._flip) this.finishFlip(); else return;
+		}
 
 		var useAnimation = !this.isBasicReadingMode();
 
@@ -647,7 +816,7 @@ enyo.kind({
 			this.startSlideAnimation("next");
 		}
 
-		this.pageFitter.getNextPage(screenHeight, function(html) {
+		self.fitNext(this.pageFitter, screenHeight, function(html) {
 			if (html === null) {
 				// End of book - reset animation
 				self.resetAnimation();
@@ -674,7 +843,13 @@ enyo.kind({
 	 * Serves from cache if available; falls back to live PageFitter computation.
 	 */
 	previousPage: function() {
-		if (!this.bookReady || this.isAnimating) return;
+		if (!this.bookReady) return;
+		if (this.isAnimating) {
+			// A tap during a page flip skips straight to its end and turns
+			// again, so fast readers are never held up by the animation.
+			// (During a fade or a page that is still being fitted, ignore it.)
+			if (this._flip) this.finishFlip(); else return;
+		}
 
 		var useAnimation = !this.isBasicReadingMode();
 
@@ -713,7 +888,7 @@ enyo.kind({
 		var size = this.getScreenHeight();
 		if (useAnimation) this.startSlideAnimation("prev");
 
-		this.pageFitter.getPrevPage(size, function(html) {
+		this.fitPrev(this.pageFitter, size, function(html) {
 			if (html === null) {
 				self.resetAnimation();
 				self.doEndOfBook("true");
@@ -731,6 +906,9 @@ enyo.kind({
 	 * Refresh/redraw the current page
 	 */
 	refreshPage: function() {
+		// Every re-render path (open, rotate/resize, font change, jump) comes
+		// through here, so this is where single <-> two-page is re-decided.
+		if (this.applyLayoutMode()) this.clearPageCache();
 		this.refreshPageInternal(0);
 	},
 
@@ -745,7 +923,7 @@ enyo.kind({
 		var screenHeight = this.getScreenHeight();
 		var self = this;
 
-		this.pageFitter.getCurrPage(screenHeight, function(html) {
+		this.fitCurr(this.pageFitter, screenHeight, function(html) {
 			if (html === null) {
 				self.doKrfPluginError("Failed to render page");
 				return;
@@ -753,7 +931,7 @@ enyo.kind({
 
 			// If current page is blank and we haven't skipped too many, move forward
 			if (self.isBlankPage(html) && blankSkipCount < 5) {
-				self.pageFitter.getNextPage(screenHeight, function(nextHtml) {
+				self.fitNext(self.pageFitter, screenHeight, function(nextHtml) {
 					if (nextHtml === null) {
 						// End of book, just show the blank page
 						self.displayPage(html);
@@ -1198,7 +1376,7 @@ enyo.kind({
 				self.preloadActive = false;
 				return;
 			}
-			self.preloaderFitter.getNextPage(size, function(html) {
+			self.fitNext(self.preloaderFitter, size, function(html) {
 				if (token !== self.preloadToken) {
 					self.preloadActive = false;
 					return;
@@ -1236,7 +1414,7 @@ enyo.kind({
 		var size = this.getScreenHeight();
 		this.preloadActive = true;
 
-		this.preloaderFitter.getPrevPage(size, function(html) {
+		this.fitPrev(this.preloaderFitter, size, function(html) {
 			if (token !== self.preloadToken) {
 				self.preloadActive = false;
 				return;
@@ -1258,6 +1436,13 @@ enyo.kind({
 	 */
 	startSlideAnimation: function(direction) {
 		this.isAnimating = true;
+		this.animationDirection = direction || "next";
+		this.turnStyle = this.supportsPageFlip() ? "flip" : "fade";
+		if (this.turnStyle === "flip") {
+			// Leave the current page on screen while the next one is fitted;
+			// the flip itself starts in displayPageWithAnimation.
+			return;
+		}
 		var container = this.$.pageContainer.hasNode();
 		if (container) {
 			container.className = "epub-page-container page-turning";
@@ -1268,6 +1453,7 @@ enyo.kind({
 	 * Reset animation state
 	 */
 	resetAnimation: function() {
+		if (this._flip) this.finishFlip();
 		this.isAnimating = false;
 		var container = this.$.pageContainer.hasNode();
 		if (container) {
@@ -1280,6 +1466,15 @@ enyo.kind({
 	 */
 	displayPageWithAnimation: function(html) {
 		var self = this;
+		if (this.turnStyle === "flip") {
+			var container = this.$.pageContainer.hasNode();
+			var oldHtml = container ? container.innerHTML : "";
+			this.displayPage(html);
+			if (!this.startFlip(oldHtml, html, this.animationDirection)) {
+				this.isAnimating = false;
+			}
+			return;
+		}
 		// Wait for fade-out (80ms), then update content and fade in
 		setTimeout(function() {
 			self.displayPage(html);
@@ -1294,10 +1489,335 @@ enyo.kind({
 		}, 90);
 	},
 
+	// ========================================
+	// PAGE CURL (PWA / Android / desktop)
+	// ========================================
+	//
+	// The turning page is lifted by its bottom-right corner and dragged
+	// across, folding back over itself.  Each frame:
+	//   - the corner C moves along a shallow arc from the page's corner O to
+	//     its mirror image across the spine (one page: the left edge);
+	//   - the fold is the perpendicular bisector of O-C;
+	//   - the part of the page past the fold is drawn reflected across it
+	//     (the "flap"), squeezed toward the fold mid-turn so it reads as
+	//     paper curving rather than a stiff panel;
+	//   - gradient layers aligned to the fold paint the crease, the curl
+	//     highlight and the cast shadow (not a canvas - see startFlip).
+	// Going back plays the forward turn in reverse (from the previous page
+	// to this one), so the page comes back from the left like a real book.
+	//
+	// Page content is copies of the page container (cloneNode keeps the
+	// inline font/theme styles) clipped with clip-path polygons; the real
+	// container already shows the NEW page, so position, events and preload
+	// are exactly as with no animation.  The stage is removed at the end.
+	//
+	// Gated by supportsPageFlip(): not on webOS (old WebKit keeps the fade),
+	// needs clip-path polygons, and respects reduced motion.
+
+	FLIP_MS_SINGLE: 520,
+	FLIP_MS_SPREAD: 650,
+
+	supportsPageFlip: function() {
+		if (this._flipCapable === undefined) {
+			var ok = !window.PalmSystem && !!window.requestAnimationFrame &&
+				!!window.CSS && typeof CSS.supports === "function";
+			if (ok) {
+				var poly = "polygon(0px 0px, 1px 0px, 0px 1px)";
+				ok = CSS.supports("clip-path", poly) || CSS.supports("-webkit-clip-path", poly);
+			}
+			this._flipCapable = ok;
+		}
+		if (!this._flipCapable) return false;
+		// Not cached: the user can change this while the app is open
+		if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			return false;
+		}
+		return true;
+	},
+
+	/**
+	 * A full-stage sheet of paper holding a copy of the page container at its
+	 * real position, so its text lines up pixel-for-pixel with the page.
+	 */
+	_makeSheet: function(container, html, R, H) {
+		var sheet = document.createElement("div");
+		sheet.className = "epub-flip-sheet";
+		sheet.style.width = R + "px";
+		sheet.style.height = H + "px";
+		sheet.style.backgroundColor = this.pageBgColor || "#FFFFFF";
+
+		var copy = container.cloneNode(false);
+		copy.removeAttribute("id");
+		copy.className = "epub-page-container";
+		copy.style.left  = container.offsetLeft + "px";
+		copy.style.right = "auto";
+		copy.style.width = container.offsetWidth + "px";
+		copy.style.webkitTransition = "none";
+		copy.style.transition = "none";
+		copy.innerHTML = html;
+		sheet.appendChild(copy);
+		return sheet;
+	},
+
+	startFlip: function(oldHtml, newHtml, direction) {
+		var root = this.hasNode();
+		var container = this.$.pageContainer.hasNode();
+		if (!root || !container || root.offsetWidth <= 0 || root.offsetHeight <= 0) return false;
+
+		var R = root.offsetWidth, H = root.offsetHeight;
+		var spread = this.twoPage;
+		var forward = direction !== "prev";
+		var self = this;
+
+		// The turn always goes X -> Y; backward is the same turn from the
+		// previous page (new) to this one (old), played in reverse.
+		var X = forward ? oldHtml : newHtml;
+		var Y = forward ? newHtml : oldHtml;
+
+		// Turning page region [px, px+w] x [0, H].  Two-page: the right half,
+		// hinged at the spine (renderer centre); one page: the whole page,
+		// hinged at the left edge.
+		var S = spread ? R / 2 : 0;
+		var px = S, w = R - S;
+
+		var stage = document.createElement("div");
+		stage.className = "epub-flip-stage";
+
+		// Beneath: the destination page(s)...
+		stage.appendChild(this._makeSheet(container, Y, R, H));
+		// ...but in two-page mode the left half shows X's left page until
+		// the flap lands on it.
+		if (spread) {
+			var underLeft = this._makeSheet(container, X, R, H);
+			this._setClip(underLeft, [{x: 0, y: 0}, {x: S, y: 0}, {x: S, y: H}, {x: 0, y: H}]);
+			stage.appendChild(underLeft);
+		}
+		// The front of the turning page, clipped to the part not yet folded.
+		var front = this._makeSheet(container, X, R, H);
+		stage.appendChild(front);
+
+		// The flap: the back of the turning page.  Two-page: it is the next
+		// left page (Y's left half).  One page: a ghost of the page's own
+		// text showing through the paper, mirrored.
+		var flap = document.createElement("div");
+		flap.className = "epub-flip-flap";
+		flap.style.width = R + "px";
+		flap.style.height = H + "px";
+		if (spread) {
+			flap.appendChild(this._makeSheet(container, Y, R, H));
+		} else {
+			flap.appendChild(this._makeSheet(container, X, R, H));
+			var ghost = document.createElement("div");
+			ghost.className = "epub-flip-ghost";
+			ghost.style.backgroundColor = this.pageBgColor || "#FFFFFF";
+			flap.appendChild(ghost);
+		}
+		stage.appendChild(flap);
+
+		// Shading layers (crease/curl highlight on the flap, the shadow cast
+		// on the page being uncovered).  Plain divs with CSS gradients, laid
+		// out in the fold's own coordinates - NOT a canvas: Android WebView
+		// left stale canvas frames on screen (bands of old shadows).
+		var castShade = document.createElement("div");
+		castShade.className = "epub-flip-shade";
+		stage.appendChild(castShade);
+		var flapShade = document.createElement("div");
+		flapShade.className = "epub-flip-shade";
+		stage.appendChild(flapShade);
+
+		root.appendChild(stage);
+
+		var geo = {R: R, H: H, S: S, px: px, w: w, spread: spread,
+		           lift: H * (spread ? 0.12 : 0.16)};
+		var parts = {front: front, flap: flap, castShade: castShade, flapShade: flapShade};
+
+		var ms = spread ? this.FLIP_MS_SPREAD : this.FLIP_MS_SINGLE;
+		var ease = function(p) {   // ease-in-out cubic
+			return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+		};
+		var flip = {stage: stage, raf: 0};
+		this._flip = flip;
+
+		// Draw the first frame now, so the page never flashes to the new one
+		this._renderCurl(geo, parts, forward ? 0 : 1);
+
+		var t0 = null;
+		var frame = function(ts) {
+			if (self._flip !== flip) return;
+			if (t0 === null) t0 = ts;
+			var p = Math.min(1, (ts - t0) / ms);
+			var e = ease(p);
+			self._renderCurl(geo, parts, forward ? e : 1 - e);
+			if (p < 1) {
+				flip.raf = window.requestAnimationFrame(frame);
+			} else {
+				self.finishFlip();
+			}
+		};
+		flip.raf = window.requestAnimationFrame(frame);
+		return true;
+	},
+
+	_setClip: function(el, pts) {
+		var s;
+		if (!pts || pts.length < 3) {
+			s = "polygon(0px 0px, 0px 0px, 0px 0px)";
+		} else {
+			var a = [];
+			for (var i = 0; i < pts.length; i++) {
+				a.push(pts[i].x.toFixed(1) + "px " + pts[i].y.toFixed(1) + "px");
+			}
+			s = "polygon(" + a.join(", ") + ")";
+		}
+		el.style.webkitClipPath = s;
+		el.style.clipPath = s;
+	},
+
+	// Clip a convex polygon to the half-plane side(p) >= 0 (Sutherland-Hodgman)
+	_clipPoly: function(pts, side) {
+		var out = [];
+		for (var i = 0; i < pts.length; i++) {
+			var a = pts[i], b = pts[(i + 1) % pts.length];
+			var sa = side(a), sb = side(b);
+			if (sa >= 0) out.push(a);
+			if ((sa >= 0) !== (sb >= 0)) {
+				var t = sa / (sa - sb);
+				out.push({x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t});
+			}
+		}
+		return out;
+	},
+
+	// Affine maps as [a, b, c, d, e, f]: x' = a x + c y + e, y' = b x + d y + f
+	_apply: function(m, p) {
+		return {x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5]};
+	},
+	_compose: function(m2, m1) {   // m2 after m1
+		return [
+			m2[0] * m1[0] + m2[2] * m1[1],
+			m2[1] * m1[0] + m2[3] * m1[1],
+			m2[0] * m1[2] + m2[2] * m1[3],
+			m2[1] * m1[2] + m2[3] * m1[3],
+			m2[0] * m1[4] + m2[2] * m1[5] + m2[4],
+			m2[1] * m1[4] + m2[3] * m1[5] + m2[5]
+		];
+	},
+
+	/**
+	 * Lay out one frame of the turn at progress e (0 = flat, 1 = turned).
+	 */
+	_renderCurl: function(g, parts, e) {
+		var R = g.R, H = g.H;
+		var page = [{x: g.px, y: 0}, {x: g.px + g.w, y: 0}, {x: g.px + g.w, y: H}, {x: g.px, y: H}];
+
+		var O = {x: g.px + g.w, y: H};
+		var C = {x: O.x - 2 * g.w * e, y: H - g.lift * Math.sin(Math.PI * e)};
+		var dx = C.x - O.x, dy = C.y - O.y;
+		var len = Math.sqrt(dx * dx + dy * dy);
+		if (len < 0.5) {
+			this._setClip(parts.front, page);
+			this._setClip(parts.flap, null);
+			this._setClip(parts.castShade, null);
+			this._setClip(parts.flapShade, null);
+			return;
+		}
+		var n = {x: dx / len, y: dy / len};          // points from O toward C
+		var M = {x: (O.x + C.x) / 2, y: (O.y + C.y) / 2};   // on the fold
+		var side = function(p) { return (p.x - M.x) * n.x + (p.y - M.y) * n.y; };
+
+		var frontPoly = this._clipPoly(page, side);                                   // not yet folded
+		var lifted = this._clipPoly(page, function(p) { return -side(p); });          // folded part, flat position
+
+		// Fold reflection, then squeeze toward the fold mid-turn (the curl)
+		var mn = M.x * n.x + M.y * n.y;
+		var squeeze = 1 - (g.spread ? 0.22 : 0.28) * Math.sin(Math.PI * e);
+		var k = 1 + squeeze;   // linear part: I - k n n^T
+		var fold = [1 - k * n.x * n.x, -k * n.x * n.y, -k * n.x * n.y, 1 - k * n.y * n.y,
+		            k * mn * n.x, k * mn * n.y];
+		var flapScreen = [];
+		for (var i = 0; i < lifted.length; i++) flapScreen.push(this._apply(fold, lifted[i]));
+
+		this._setClip(parts.front, frontPoly);
+
+		// The flap element: two-page shows Y's left page, which in the flat
+		// (unturned) position is its mirror across the spine.
+		var m = fold, local = lifted;
+		if (g.spread) {
+			var spine = [-1, 0, 0, 1, 2 * g.S, 0];
+			m = this._compose(fold, spine);
+			local = [];
+			for (var j = 0; j < lifted.length; j++) local.push(this._apply(spine, lifted[j]));
+		}
+		this._setTransform(parts.flap, "matrix(" + m.map(function(v) { return v.toFixed(5); }).join(",") + ")");
+		this._setClip(parts.flap, local);
+
+		// Shading, in fold coordinates: u = distance along n (negative on the
+		// uncovered side, positive under the flap), v = along the fold.
+		var depth = 1;
+		for (var f = 0; f < flapScreen.length; f++) depth = Math.max(depth, side(flapScreen[f]));
+		var sh = Math.min(70, 12 + len * 0.18);
+		// ...fading out as the page lands, so it doesn't pop off at the end
+		var castAlpha = (0.38 * Math.min(1, (1 - e) * 4)).toFixed(3);
+
+		// Shadow the curl casts on the page being uncovered
+		this._placeShade(parts.castShade, n, M, -sh, sh, R + H, lifted,
+			"linear-gradient(to right, rgba(0,0,0,0) 0px, rgba(0,0,0," + castAlpha + ") " + sh.toFixed(1) + "px)");
+		// The curl: dark crease at the fold, a highlight where the paper
+		// rolls over, easing off toward the flap's edge
+		this._placeShade(parts.flapShade, n, M, 0, depth, R + H, flapScreen,
+			"linear-gradient(to right, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.06) 7%, " +
+			"rgba(255,255,255,0.30) 22%, rgba(255,255,255,0.06) 55%, rgba(0,0,0,0.16) 100%)");
+	},
+
+	_setTransform: function(el, tf) {
+		el.style.webkitTransform = tf;
+		el.style.transform = tf;
+	},
+
+	/**
+	 * Lay a shading div over u in [u0, u0+width] (all of v) in fold
+	 * coordinates, clipped to the screen polygon `poly`.
+	 */
+	_placeShade: function(el, n, M, u0, width, V, poly, background) {
+		if (!poly || poly.length < 3 || width <= 0) {
+			this._setClip(el, null);
+			return;
+		}
+		el.style.width = width.toFixed(1) + "px";
+		el.style.height = (2 * V) + "px";
+		el.style.background = background;
+		this._setTransform(el,
+			"matrix(" + [n.x, n.y, -n.y, n.x, M.x, M.y].map(function(v) { return v.toFixed(5); }).join(",") + ")" +
+			" translate(" + u0.toFixed(1) + "px," + (-V) + "px)");
+		// Screen polygon -> this element's own coordinates
+		var pts = [];
+		for (var i = 0; i < poly.length; i++) {
+			var qx = poly[i].x - M.x, qy = poly[i].y - M.y;
+			pts.push({x: qx * n.x + qy * n.y - u0, y: -qx * n.y + qy * n.x + V});
+		}
+		this._setClip(el, pts);
+	},
+
+	/**
+	 * Remove the curl overlay immediately (end of animation, interrupted by
+	 * another tap, or the page being replaced).
+	 */
+	finishFlip: function() {
+		var flip = this._flip;
+		this._flip = null;
+		this.isAnimating = false;
+		if (!flip) return;
+		if (flip.raf) window.cancelAnimationFrame(flip.raf);
+		if (flip.stage.parentNode) flip.stage.parentNode.removeChild(flip.stage);
+	},
+
 	/**
 	 * Display rendered HTML content
 	 */
 	displayPage: function(html) {
+		// Anything that replaces the page (a jump, a refresh) ends a flip in progress
+		if (this._flip) this.finishFlip();
+
 		// Update current position from pageFitter
 		this.currentStart = this.pageFitter.currStart;
 		this.currentEnd = this.pageFitter.currEnd;
@@ -1381,6 +1901,7 @@ enyo.kind({
 				bgColor = "#FFFFFF";
 				textColor = "#000000";
 		}
+		this.pageBgColor = bgColor;   // paper colour for page-flip leaves
 
 		var applyColors = function(el) {
 			if (el) {

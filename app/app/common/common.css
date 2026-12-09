@@ -37,6 +37,54 @@
 	-webkit-transition: opacity 0.08s ease-out;
 }
 
+/*
+ * Two-page spread (EpubRenderer.composeSpread).  Widths are set inline in px
+ * by the renderer to match the offscreen measuring node exactly - no calc(),
+ * which webOS's old WebKit doesn't support.
+ */
+.epub-spread-page {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	overflow: hidden;
+}
+.epub-spread-left  { left: 0; }
+.epub-spread-right { right: 0; }
+
+/*
+ * Page curl (EpubRenderer.startFlip / _renderCurl) - PWA / Android / desktop
+ * only; webOS keeps the fade below.  Sheets are full-renderer copies of the
+ * page clipped by JS-computed clip-path polygons; the flap is transformed
+ * (reflected across the fold) with its origin at the stage's top-left.
+ */
+.epub-flip-stage {
+	position: absolute;
+	top: 0; left: 0; right: 0; bottom: 0;
+	z-index: 5;
+	pointer-events: none;
+	overflow: hidden;
+}
+.epub-flip-sheet,
+.epub-flip-flap,
+.epub-flip-shade {
+	position: absolute;
+	top: 0;
+	left: 0;
+	overflow: hidden;
+}
+.epub-flip-flap,
+.epub-flip-shade {
+	-webkit-transform-origin: 0 0;
+	transform-origin: 0 0;
+	will-change: transform;
+}
+/* One-page mode: the back of the page shows a faint mirrored ghost of its text */
+.epub-flip-ghost {
+	position: absolute;
+	top: 0; left: 0; right: 0; bottom: 0;
+	opacity: 0.85;
+}
+
 /* Page fading out during turn */
 .epub-page-container.page-turning {
 	opacity: 0;

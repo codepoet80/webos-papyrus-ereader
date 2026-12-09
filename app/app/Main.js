@@ -1332,6 +1332,8 @@ enyo.kind({
 		// Re-apply screen timeout in case keepScreenOnReading was toggled while reading
 		if (this.currentBook) {
 			this.disableDim();
+			// Two-page layout may have been toggled while reading
+			if (this.$.reader) this.$.reader.handleLayoutSettingsChanged();
 		}
 	},
 
@@ -1344,7 +1346,7 @@ enyo.kind({
 			}
 		} catch (e) {}
 
-		this.$.versionText.setContent($L("Version: ") + version + " (build v215)");
+		this.$.versionText.setContent($L("Version: ") + version + " (build v220)");
 		this.$.aboutPopup.openAtCenter();
 	},
 

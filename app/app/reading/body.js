@@ -592,6 +592,12 @@ enyo.kind({
 		}
 	},
 
+	relayoutIfNeeded: function() {
+		if (this.pluginReady) {
+			this.$.epubRenderer.relayoutIfNeeded();
+		}
+	},
+
 	endofBook: function(inSender, firstpage) {
 		this.doEndOfBook(firstpage);
 	},

@@ -244,8 +244,10 @@ PageFitter.prototype.handleImage = function(size, explicitSize, callback, data) 
 			w = Math.floor(w * scale);
 		}
 
-		// Also limit width to screen width (assume ~900px usable)
-		var maxWidth = 900;
+		// Also limit width to one page's width.  The renderer sets
+		// maxImageWidth from the real page width (one half of a two-page
+		// spread); 900 is the historical fallback.
+		var maxWidth = (this.maxImageWidth > 0) ? Math.min(900, this.maxImageWidth) : 900;
 		if (w > maxWidth) {
 			var scale = maxWidth / w;
 			w = maxWidth;

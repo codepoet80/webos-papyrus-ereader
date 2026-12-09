@@ -3,7 +3,8 @@
 #   ./build.sh            bump build number, package webOS .ipk (default)
 #   ./build.sh android    bump build number, build Android debug .apk
 #   ./build.sh all        bump once, build both
-#   add --release         Android: signed release build (needs build.json, see README)
+#   add --release         Android: signed release build (cordova-wrapper/build.json, or
+#                         PAPYRUS_BUILD_JSON=/path/outside/repo/build.json)
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -100,6 +101,12 @@ if [ $android -eq 1 ]; then
     # Platform add is skipped when already present; delete platforms/ to reset
     # (e.g. after changing config.xml plugins or the app id).
     [ -d platforms/android ] || npx cordova platform add android
+    # Signing: cordova reads build.json here (git-ignored), or set
+    # PAPYRUS_BUILD_JSON to a config kept outside the repo, so the keystore
+    # password never has to live in this tree.
+    if [ -n "$release" ] && [ -n "${PAPYRUS_BUILD_JSON:-}" ]; then
+        release="$release --buildConfig=$PAPYRUS_BUILD_JSON"
+    fi
     npx cordova build android $release
 
     mkdir -p "$SCRIPT_DIR/bin"

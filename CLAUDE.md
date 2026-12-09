@@ -20,6 +20,7 @@ The app is fully functional and ready for community testing.
 - Multi-select file picker for batch ePub imports
 - Import progress indicator ("Importing 1 of 5...") with an ETA and a working Cancel button
 - Chapter breaks: each chapter starts on a new page (Settings > Apply chapter breaks, on by default)
+- Two-page layout (optional, off by default): two pages side by side on wide landscape screens (Settings > Two-page layout); see fix #35
 - Loading spinner when opening books
 - Page turns (tap left/right edges of screen)
 - Optional volume button page turning (Settings > Volume buttons turn pages)
@@ -32,7 +33,7 @@ The app is fully functional and ready for community testing.
 - Dictionary look-up (Book menu > Define..., then tap a word)
 - Discuss in Claude (optional, off by default): Book menu > Discuss in Claude... opens the current page for discussion (webOS: hands off to the Claude Chat app if installed; PWA/desktop: opens claude.ai). Enable via Preferences > Enable AI Features
 - Settings persistence
-- Optional page turn animation (fade effect)
+- Page turn animation: page curl on PWA/Android/desktop (two-page mode turns like a real book), quick fade on webOS; off in Basic reading mode
 - Auto-skip blank pages
 - About dialog with app info
 - WOSA Updater integration for update notifications
@@ -126,9 +127,10 @@ Android notes: `build.sh android` switches to JDK 17 (sdkman `17.0.13-tem`), cop
 
 ### Page Turn Animation
 
-Page turns use a subtle fade animation (80ms) that can be disabled:
-- **Settings > Basic reading mode = ON**: Instant page changes
-- **Settings > Basic reading mode = OFF**: Fade animation enabled
+Page turns are animated unless Basic reading mode is on:
+- **Settings > Basic reading mode = ON**: Instant page changes (all platforms)
+- **Basic reading mode OFF, capable browser** (PWA, Android, desktop): page curl. See fix #36.
+- **Basic reading mode OFF, webOS / no 3D support / OS "reduce motion"**: the original 80ms fade
 
 The animation respects the setting in real-time (no restart needed).
 
@@ -179,6 +181,7 @@ Settings are stored in `localStorage` under key `ereader_settings`:
     volumeKeyPageTurn: false,   // Volume keys turn pages (webOS)
     keepScreenOnReading: false, // Prevent display sleep while reading
     enableAIFeatures: false,    // AI handoff features
+    twoPageLayout: false,       // Two-page spread on wide landscape screens (not synced)
     syncEnabled: false,         // Sync master switch
     syncMode: "webdav",         // "webdav" | "account" (webOS Account cloud storage)
     syncUrl: "",                // WebDAV mode only
@@ -898,6 +901,44 @@ curl "http://papyrus.wosa.link/dictionary.php?w=hello"      # 200, source=datamu
 curl -i "http://papyrus.wosa.link/dictionary.php?w=zzzqq"   # 404
 ```
 
+
+### 35. Two-Page Layout (`EpubRenderer.js`, `PageFitter.js`, `common.css`, `Settings.js`)
+
+**Kindle had it natively.** The original Kindle app's two-page landscape view lived inside the closed KRF plugin (`plugin_kcf` exports `RenderingSettings::setColumnCount` and `EBookView::set_column_count`), and its JS only resized the plugin on rotation. There was no JS to port, so this is a new implementation on the pReader engine.
+
+**Model: a spread is two PageFitter pages.** In two-page mode the renderer fits two consecutive pages and shows them in two absolutely positioned `.epub-spread-page` halves. `pageFitter.currStart` = left page start and `currEnd` = right page end, so everything that reads position (bookmarks, high-water mark, sync, progress, preload cache) treats the spread as one page with no changes. All fitting goes through `fitCurr`/`fitNext`/`fitPrev`, which pass straight through to `getCurrPage`/`getNextPage`/`getPrevPage` in single mode. Going back fits the right page and then the left page backward. If only one page is left before the start of the book, it re-fits the opening spread forward so page 1 is on the left.
+
+**Measuring width must equal display width.** `applyLayoutMode()` sizes both offscreen nodes to exactly one page (`(containerWidth - 60) / 2`, padding zeroed). Single mode clears those inline styles back to the stylesheet. Widths are inline px because webOS WebKit has no `calc()`. CSS multi-column was deliberately NOT used: PageFitter measures `offsetHeight`, which columns break, and old WebKit's `-webkit-column` support is unreliable.
+
+**When it applies:** setting on AND page container ≥ `TWO_PAGE_MIN_WIDTH` (800px) AND `innerWidth > innerHeight`. On a TouchPad that means landscape (964px) gets two pages and portrait (708px) gets one. The mode is re-decided in `refreshPage()`, which every re-render path goes through (open, rotate/resize, font change, jump). `Main.handleSettingsClosed` → `relayoutIfNeeded()` applies a toggle mid-book.
+
+**Image cap:** PageFitter's hard-coded 900px max image width is now `min(900, maxImageWidth)`, set by the renderer to the real page width in both modes. This keeps images inside half a spread, and on phones they no longer clip. It is a display-path change only and the import path is untouched.
+
+**Not synced** (like `chapterPageBreaks`): it depends on the device's shape.
+
+**Verified:** spread navigation logic (start, end, partial last spread, jump, single page before a jump) was tested against a mock paginator. The real layout was checked in Safari via a WebDriver harness: no clipping in either half, and landscape → portrait → landscape flips mode and keeps position. **Not yet verified on a TouchPad.** Each turn costs two fits instead of one, so check that turns still feel instant once the preload has run.
+
+
+### 36. Page Curl Animation (`EpubRenderer.js`, `common.css`)
+
+The Kindle app's page curl was native (`PageCurl` in the KRF plugin), so this is new code. A first version used a stiff 3D hinged panel (Web Animations). It was replaced because going back read as a forward flip and it had no curl.
+
+**Gate (`supportsPageFlip`)**: not `window.PalmSystem`; `CSS.supports` clip-path `polygon()` (or `-webkit-`); `requestAnimationFrame`; and no `prefers-reduced-motion` (checked every turn). Basic reading mode means no animation at all. Everything else gets the `page-turning` fade, unchanged.
+
+**Geometry (`_renderCurl`, run each frame from rAF)**: the turning page is the region `[px, px+w] x [0, H]` (the whole renderer, or the right half hinged at the spine in two-page mode). Its bottom-right corner O is dragged along a shallow arc to its mirror across the hinge. The fold is the perpendicular bisector of O and the corner's current position C. Then:
+- **Front:** the unfolded part of the page is clipped with `clip-path: polygon(...)` (Sutherland–Hodgman against the fold's half-plane).
+- **Flap:** the folded part is a reflection across the fold, squeezed toward it mid-turn (`I - (1+s) n nᵀ`) so it reads as curving paper. One-page mode shows a faint mirrored ghost of the page's own text on the flap. Two-page mode shows the next left page, unmirrored, by composing with a reflection across the spine.
+- **Shading layers:** two divs with CSS `linear-gradient`s, positioned in the fold's own coordinates (`_placeShade`: `matrix(n, t, M)`, u along the fold's normal) and clipped like the sheets. One paints the crease and curl highlight on the flap, the other the shadow cast on the page being uncovered (faded out as the page lands).
+- **Do NOT use a `<canvas>` for the shading.** The first curl drew it on a full-screen canvas. On Android (WebView 133, emulator) the canvas left stale frames on screen, so bands of old shadows piled up over the new page for about a second. A screen recording showed that hiding the canvas fixed it completely, while the clip-path layers repaint fine.
+
+**Direction**: every turn is X → Y. Forward is old → new, with progress 0 → 1. Back is new → old played 1 → 0, so the page returns from the left like a real book.
+
+**DOM**: the real container already shows the NEW page (`displayPage` runs first, so position, events and preload are exactly as with no animation). The stage holds full-renderer sheets that are `cloneNode(false)` copies of the container, so the inline font and theme styles come along, at its real offsets. The stage is removed at the end.
+
+**Interrupting**: a tap during a turn calls `finishFlip()` (cancels rAF, removes the stage) and turns again, so fast readers are never slowed down. `displayPage` and `resetAnimation` also finish any turn in progress.
+
+**Verified** in Safari via WebDriver (slowed-down frames: single and two-page, both directions; stage removed; no page errors). On the Android emulator it was checked with `adb shell screenrecord` frame-by-frame while turns were driven over WebView DevTools (`adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`). **Not verified on real low-end Android hardware.** The stage can paint over the toolbars if a turn starts while they're showing.
+
 ---
 
 ## Implementation Status
@@ -939,6 +980,8 @@ curl -i "http://papyrus.wosa.link/dictionary.php?w=zzzqq"   # 404
 - [x] Import pipeline rework (v1.6.0): quadratic `concatArray` fixed, imports cancellable, errors surfaced, silent truncation fixed, orphaned DBs reclaimed, ~18-40x fewer scheduler round-trips
 - [x] Import regression suite (`tools/run-tests.sh`) — real books, generated pathological books, cancellation/error assertions
 - [x] Chapter breaks: start each chapter on a new page (on by default; boundaries always recorded at import, preference controls display)
+- [x] Two-page layout on wide landscape screens (optional, off by default)
+- [x] Page curl animation on PWA/Android/desktop (fade kept on webOS)
 - [x] Discuss in Claude (optional, off by default): hands prev/current/next page + title/author to the Claude Chat app as hidden context via `applicationManager/launch` on webOS, or opens claude.ai with a prefilled prompt on PWA/desktop; gated by the Enable AI Features setting
 
 ### Not Yet Implemented
