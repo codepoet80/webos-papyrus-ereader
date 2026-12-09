@@ -119,6 +119,15 @@ adb install -r bin/papyrus-*-debug.apk
 
 Android notes: `build.sh android` switches to JDK 17 (sdkman `17.0.13-tem`), copies `app/` → `cordova-wrapper/www/` (drops `serviceworker.js`, injects `cordova.js` before Enyo), sets `versionCode` = build number. App id is `org.webosarchive.papyrus`. `config.xml` deliberately has **no** `allow-navigation` entries so `window.open`/`mailto:` go to the system browser/mail app instead of replacing the app in the WebView. Delete `cordova-wrapper/platforms/` to reset the platform after config/plugin changes.
 
+**Android releases (F-Droid).** Papyrus is listed in the webOS Archive F-Droid repo (`~/Projects/fdroid-repo`, `metadata/` + `sources/org.webosarchive.papyrus.yml`), which takes `papyrus-*-release.apk` from the newest GitHub release and refuses any APK not signed by the pinned key (SHA-256 `9546873669ad…203b04`, the same key as Lunacy). That key is `~/Projects/Google Play Signing Keys/play-keystore.jks`: PKCS12, alias `upload`. Its password is the **first word** of `keypass` beside it (the whole line doesn't work with `-storepass:file`). Never copy it into this repo. To release:
+1. Bump `version` in `app/appinfo.json`.
+2. Write a temporary `build.json` outside the repo (`{"android":{"release":{keystore, storePassword, alias:"upload", password, keystoreType:"pkcs12", packageType:"apk"}}}`). Run `PAPYRUS_BUILD_JSON=<it> ./build.sh all --release`, then delete it. `cordova-wrapper/build.json` is git-ignored as a backstop.
+3. `apksigner verify --print-certs` must show the pinned SHA-256.
+4. Create a GitHub release attaching the APK and the `.ipk`. The notes are the running changelog: append one line, and keep the CRLF line endings the earlier entries use.
+5. Publishing to F-Droid happens on the machine holding the repo's own key: `python3 -I fetch-new.py org.webosarchive.papyrus`, then upload `repo/` and `archive/` (see that repo's MAINTAINING.md).
+
+Debug and release builds have different keys, so switching between them on a device means uninstalling first (which loses the library).
+
 `build.sh` increments the build number in `app/serviceworker.js` (CACHE_NAME) and `app/app/Main.js` (About dialog string) in lockstep, then runs `palm-package app`.
 
 ---
