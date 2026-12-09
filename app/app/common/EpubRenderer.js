@@ -62,8 +62,18 @@ enyo.kind({
 	// pageFitter.currStart = left page start, currEnd = right page end, so
 	// every position/location consumer (bookmarks, high-water mark, sync,
 	// progress) sees the spread as one page covering both.
-	TWO_PAGE_MIN_WIDTH: 800,  // page-container px; TouchPad landscape = 964
-	SPREAD_GUTTER: 60,        // px between the two pages
+	// When the setting is on, two pages are shown when the screen is book-shaped
+	// and big enough (shouldUseTwoPage):
+	//   TouchPad landscape   964px area, 1.37 wide  -> two pages
+	//   Galaxy Fold, opened  614px area, 0.85 wide  -> two pages (either way up)
+	//   TouchPad/iPad upright             0.75 wide -> one page
+	//   Fold cover / phones               ~0.4 wide -> one page
+	//   phones sideways      < 500px tall           -> one page (too few lines)
+	TWO_PAGE_MIN_WIDTH: 560,   // page-container px: two pages of 250px+
+	TWO_PAGE_MIN_HEIGHT: 500,  // window px
+	TWO_PAGE_MIN_ASPECT: 0.8,  // window width / height
+	SPREAD_GUTTER: 60,         // px between the two pages...
+	SPREAD_GUTTER_NARROW: 40,  // ...or this when the area is under 800px (the Fold)
 	twoPage: false,
 	spreadPageWidth: 0,       // px width of one page (== container width when single)
 
@@ -387,9 +397,11 @@ enyo.kind({
 	},
 
 	shouldUseTwoPage: function(containerWidth) {
+		var w = window.innerWidth, h = window.innerHeight;
 		return this.isTwoPageSettingEnabled() &&
 			containerWidth >= this.TWO_PAGE_MIN_WIDTH &&
-			window.innerWidth > window.innerHeight;
+			h >= this.TWO_PAGE_MIN_HEIGHT &&
+			h > 0 && (w / h) >= this.TWO_PAGE_MIN_ASPECT;
 	},
 
 	/**
@@ -404,7 +416,8 @@ enyo.kind({
 
 		var W = container.offsetWidth;
 		var twoPage = this.shouldUseTwoPage(W);
-		var pageWidth = twoPage ? Math.floor((W - this.SPREAD_GUTTER) / 2) : W;
+		var gutter = W < 800 ? this.SPREAD_GUTTER_NARROW : this.SPREAD_GUTTER;
+		var pageWidth = twoPage ? Math.floor((W - gutter) / 2) : W;
 
 		// Keep images inside one page (PageFitter's old fixed cap was 900px,
 		// wider than a single page of a spread).  Set every time: fitters are

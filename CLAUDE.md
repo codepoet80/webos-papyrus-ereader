@@ -919,7 +919,14 @@ curl -i "http://papyrus.wosa.link/dictionary.php?w=zzzqq"   # 404
 
 **Measuring width must equal display width.** `applyLayoutMode()` sizes both offscreen nodes to exactly one page (`(containerWidth - 60) / 2`, padding zeroed). Single mode clears those inline styles back to the stylesheet. Widths are inline px because webOS WebKit has no `calc()`. CSS multi-column was deliberately NOT used: PageFitter measures `offsetHeight`, which columns break, and old WebKit's `-webkit-column` support is unreliable.
 
-**When it applies:** setting on AND page container ≥ `TWO_PAGE_MIN_WIDTH` (800px) AND `innerWidth > innerHeight`. On a TouchPad that means landscape (964px) gets two pages and portrait (708px) gets one. The mode is re-decided in `refreshPage()`, which every re-render path goes through (open, rotate/resize, font change, jump). `Main.handleSettingsClosed` → `relayoutIfNeeded()` applies a toggle mid-book.
+**When it applies:** the setting is on AND the window is book-shaped and big enough: page container ≥ `TWO_PAGE_MIN_WIDTH` (560px), window height ≥ `TWO_PAGE_MIN_HEIGHT` (500px), and width/height ≥ `TWO_PAGE_MIN_ASPECT` (0.8). Measured cases:
+- TouchPad landscape (964px container, 1.37): two pages.
+- Galaxy Z Fold 2/3/4 opened, either way up (708×834 viewport at default zoom, 614px container, 0.85): two pages, 287px each.
+- TouchPad/iPad upright (0.75): one page.
+- Fold cover screen (317×816) and phones (~0.4): one page.
+- Phones sideways (under 500px tall): one page; too few lines.
+
+Under 800px the gutter narrows from 60 to 40px (`SPREAD_GUTTER_NARROW`). The Fold numbers come from the Pixel emulator with `adb shell wm size 1768x2208` / `832x2268` and `wm density 420`; Samsung's screen-zoom setting changes them. Folding or unfolding changes the width, so the resize handler re-lays out and keeps the position. The mode is re-decided in `refreshPage()`, which every re-render path goes through (open, rotate/resize, font change, jump). `Main.handleSettingsClosed` → `relayoutIfNeeded()` applies a toggle mid-book.
 
 **Image cap:** PageFitter's hard-coded 900px max image width is now `min(900, maxImageWidth)`, set by the renderer to the real page width in both modes. This keeps images inside half a spread, and on phones they no longer clip. It is a display-path change only and the import path is untouched.
 
