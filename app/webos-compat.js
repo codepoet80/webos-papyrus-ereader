@@ -726,23 +726,6 @@
         });
     });
 
-    // ── Native click after a synthetic tap ──────────────────────────────
-    // enyo.iphoneGesture turns every touch into Enyo mousedown/mouseup/click.
-    // Touch listeners are passive in modern browsers, so its preventDefault is
-    // ignored and the browser then sends its own (isTrusted) mousedown,
-    // mouseup and click for the same tap. Anything that toggles sees two taps:
-    // a Settings toggle flipped on, then straight back off. Fix #17 patched
-    // this per widget (BasicPopup, Button, BookReader); this drops the
-    // duplicates before Enyo dispatches them at all. Plain DOM listeners (the
-    // PWA menu button) still get the browser's click. A mouse on desktop never
-    // sets _lastSyntheticTime, so mouse clicks are untouched.
-    var _DUPLICATE_TYPES = { mousedown: 1, mouseup: 1, click: 1, dblclick: 1 };
-    enyo.dispatcher.features.unshift(function (e) {
-        var g = enyo.iphoneGesture;
-        return !!(e.isTrusted && _DUPLICATE_TYPES[e.type] && g && g._lastSyntheticTime &&
-            Date.now() - g._lastSyntheticTime < 500);
-    });
-
     // ── Stray native scrolling ──────────────────────────────────────────
     // Enyo 1 scrollers move their content with CSS transforms; nothing in the
     // app is meant to scroll natively except elements styled overflow auto or

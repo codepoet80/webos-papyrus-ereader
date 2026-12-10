@@ -2,6 +2,11 @@ enyo.depends(
 	// ES5 polyfills for webOS 3.0 (must load first)
 	"src/Polyfills.js",
 
+	// Papyrus's changes to the SDK's Enyo (enyo/ is fetched by build.sh, never edited):
+	// real CSS flexbox in modern browsers. After enyo-build.css/.js, so these win.
+	"enyo-overrides/flexbox.css",
+	"enyo-overrides/flexbox.js",
+
 	// Browser compatibility shims — must load before any app kinds that
 	// reference ApplicationEvents, PalmService, FilePicker, etc.
 	// On a real webOS device this file exits immediately (window.PalmSystem check).

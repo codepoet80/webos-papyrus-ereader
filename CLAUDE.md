@@ -66,6 +66,8 @@ The app is fully functional and ready for community testing.
 │   │   ├── contentContainer/                # Library views
 │   │   ├── libraryNavigator/                # Sidebar navigation
 │   │   └── panels/                          # Slideout panels (TOC, search)
+│   ├── enyo/                                # Enyo 1.0, FETCHED from webos-sdk-redux by build.sh (git-ignored, never edit)
+│   ├── enyo-overrides/                      # Papyrus's changes to Enyo: flexbox.js/.css, modern-compat.css
 │   ├── src/                                 # Preader engine (ported)
 │   │   ├── pdb/EpubReader.js                # ePub parser
 │   │   ├── display/PageFitter.js            # Pagination engine
@@ -88,6 +90,10 @@ The app is fully functional and ready for community testing.
 ## Quick Start Commands
 
 ```bash
+# Enyo is not in this repo: build.sh fetches it from webos-sdk-redux (a checkout at
+# ../webos-sdk-redux, or PAPYRUS_SDK=...). After cloning, or to run app/ in a browser:
+./build.sh enyo               # only fills app/enyo/; no bump, no package
+
 # Bump build number + package webOS .ipk into bin/ (preferred)
 cd /Users/jonwise/Projects/webos-papyrus-ereader
 ./build.sh
@@ -108,8 +114,8 @@ printf 'initctl restart LunaSysMgr\nexit\n' | novacom open tty://
 # Import regression suite - run after ANY change to the import path
 ./tools/run-tests.sh
 
-# Manual package (skips build number bump)
-palm-package app
+# Manual package (skips build number bump; run ./build.sh enyo first)
+palm-package -o bin app
 
 # Android (Cordova wrapper in cordova-wrapper/; output in bin/)
 ./build.sh android            # debug APK; `./build.sh all` = webOS + Android, one bump
@@ -120,7 +126,8 @@ adb install -r bin/papyrus-*-debug.apk
 Android notes: `build.sh android` switches to JDK 17 (sdkman `17.0.13-tem`), copies `app/` → `cordova-wrapper/www/` (drops `serviceworker.js`, injects `cordova.js` before Enyo), sets `versionCode` = build number. App id is `org.webosarchive.papyrus`. `config.xml` deliberately has **no** `allow-navigation` entries so `window.open`/`mailto:` go to the system browser/mail app instead of replacing the app in the WebView. Delete `cordova-wrapper/platforms/` to reset the platform after config/plugin changes.
 
 **Android releases (F-Droid).** Papyrus is listed in the webOS Archive F-Droid repo (`~/Projects/fdroid-repo`, `metadata/` + `sources/org.webosarchive.papyrus.yml`), which takes `papyrus-*-release.apk` from the newest GitHub release and refuses any APK not signed by the pinned key (SHA-256 `9546873669ad…203b04`, the same key as Lunacy). That key is `~/Projects/Google Play Signing Keys/play-keystore.jks`: PKCS12, alias `upload`. Its password is the **first word** of `keypass` beside it (the whole line doesn't work with `-storepass:file`). Never copy it into this repo. To release:
-1. Bump `version` in `app/appinfo.json`.
+1. Bump `version` in `app/appinfo.json`. Every build takes the SDK's latest Enyo, so the release ships whatever webos-sdk-redux's `main` has that day (`app/enyo/SDK-SOURCE` names the commit).
+   **TouchPad smoke test:** required for the first release on the SDK's Enyo (the next one after 1.7.1); after that, an occasional check, not a release gate. Install the `.ipk`, restart Luna, and check the library, Settings, opening a book, page turns and the Book menu.
 2. Write a temporary `build.json` outside the repo (`{"android":{"release":{keystore, storePassword, alias:"upload", password, keystoreType:"pkcs12", packageType:"apk"}}}`). Run `PAPYRUS_BUILD_JSON=<it> ./build.sh all --release`, then delete it. `cordova-wrapper/build.json` is git-ignored as a backstop.
 3. `apksigner verify --print-certs` must show the pinned SHA-256.
 4. Create a GitHub release attaching the APK and the `.ipk`. The notes are the running changelog: append one line, and keep the CRLF line endings the earlier entries use.
@@ -128,7 +135,17 @@ Android notes: `build.sh android` switches to JDK 17 (sdkman `17.0.13-tem`), cop
 
 Debug and release builds have different keys, so switching between them on a device means uninstalling first (which loses the library).
 
-`build.sh` increments the build number in `app/serviceworker.js` (CACHE_NAME) and `app/app/Main.js` (About dialog string) in lockstep, then runs `palm-package app`.
+`build.sh` first fills `app/enyo/` from the SDK (see "Enyo comes from the SDK" below), then increments the build number in `app/serviceworker.js` (CACHE_NAME) and `app/app/Main.js` (About dialog string) in lockstep, then runs `palm-package`. Anything that ships `app/` (the PWA deploy, a web zip) needs `app/enyo/` filled first: without it the app is a blank page.
+
+### Enyo comes from the SDK
+
+`app/enyo/` is **not** in git. Every `build.sh` run (or `./build.sh enyo`) fetches webos-sdk-redux's `origin/main` and takes `share/framework/enyo/1.0/framework` from it with `git archive`, so the checkout's own branch and edits don't matter. It keeps `enyo.js`, `build/` and the root `framework_config.json`, and drops `source/`, `lib/` and the unused g11n data (fix #27). `app/enyo/SDK-SOURCE` records the commit. `PAPYRUS_SDK` points at another checkout; `PAPYRUS_SDK_REF` takes another ref (e.g. an SDK branch, to try a framework change before it merges). There is no pin: each release ships the SDK's latest.
+
+**Never edit `app/enyo/`** — the next build replaces it. A fix that belongs to the framework goes to webos-sdk-redux (`lunacy-pending/enyo-1.0/`, see its FRAMEWORKS.md); a Papyrus-only change goes in `app/enyo-overrides/`:
+- `flexbox.css` + `flexbox.js` (loaded first in `depends.js`, so after `enyo-build.css/.js`): Enyo's boxes as real CSS flexbox in modern browsers (`display: flex`, `flex-grow`, `justify-content`/`align-items`, no 0px share). It replaces `FlexLayout.flowExtent`, over the SDK's Lunacy `-webkit-box` patches (0003/0004/0006/0010), and wraps `flow`. Skipped where `window.PalmSystem` is set. Whether the SDK should adopt this is open (webOS-SDK-Redux PR #6).
+- `modern-compat.css`: border-image rules for Chrome/Safari and Firefox. Linked from `index.html`, **not** `depends.js`: `enyo-build.js` links `enyo-build.css` again while it loads, and a sheet from `depends.js` would land after that copy and start winning rules it loses today. Some of its Chrome/Safari rules may now be redundant with the SDK's patch 0020; the Firefox ones are not.
+
+On webOS the bootstrap uses the device's built-in Enyo (`window.enyoBuiltin`) and never loads `build/enyo-build.js`; only `enyo-build.css`, linked from `index.html`, comes from the bundled copy there.
 
 ---
 
@@ -477,6 +494,8 @@ navigator.serviceWorker.register('serviceworker.js', { updateViaCache: 'none' })
 
 ### 17. Popup Menus Disappearing Immediately on Chrome / iOS Safari (`enyo-build.js`, `BookReader.js`)
 
+> **Superseded (2026-12):** the duplicate-tap filter is now the SDK's Enyo patch 0019, a dispatcher feature that drops the browser's duplicate before any control sees it. The per-widget checks below (BasicPopup, Button, BookReader) and the `webos-compat.js` hook from fix #37 were removed when Enyo started coming from the SDK. Note the SDK stamps `_lastSyntheticTime` with `performance.now()`, not `Date.now()`, so don't compare it against `Date.now()`. The history below is kept for context.
+
 **Problem:** Reader toolbar overlays and FontBox popups appeared for a split second and then immediately dismissed on Chrome 56+ and iOS Safari 15.4+. The app menu was also broken (tapping it did nothing) when an earlier fix using `{passive: false}` was attempted.
 
 **Root cause:** Two things interact:
@@ -686,7 +705,7 @@ The `.ipk` grew to ~7MB partly because `enyo/build/g11n/` contained 2.7MB of loc
 
 **What was kept:** `enyo/build/g11n/base/` (600K) — all four subdirs (`formats/`, `datetime_data/`, `character_data/`, `number_data/`) are loaded at runtime via synchronous XHR by `enyo.g11n.DateFmt` (list-view "Opened" dates) and `enyo.g11n.NumberFmt` (location percentage). Removing `base/` would cause those formatters to silently return `undefined`.
 
-**`enyo/lib/`** (2.4MB: telephony, authlib, contacts, print, wifi) is also unused but was NOT removed in this pass — it is separate from `enyo/build/` and warrants a dedicated verification pass before deletion.
+**`enyo/lib/`** (2.4MB: telephony, authlib, contacts, print, wifi) was also unused. Since Enyo comes from the SDK, `build.sh` leaves out `lib/` and `source/` along with the g11n folders above, so the `.ipk` went from 6.2MB to 4.6MB.
 
 ### 28. Dictionary Look-up (Define mode) — Word Hit-Testing and webOS Font Caveats
 
@@ -967,7 +986,7 @@ The Kindle app's page curl was native (`PageCurl` in the KRF plugin), so this is
 2. **`Settings.fitToScreen()`** shrinks the popup to the window (12px margins) on open and on resize/rotate. The list gets the height the title and OK row leave (`FIXED_ROWS` 80), capped at the original 450. Measured: the popup renders 48px larger than its style width/height (border; the padding falls inside), hence `CHROME: 48`. TouchPad and desktop keep 400x560. **Any new popup must fit a 360x692 screen**: `epubPickerPopup` (500px) is only shown on webOS, so it was left alone.
 3. **Stray-scroll guard** (`webos-compat.js`, modern browsers only): the browser can scroll an `overflow:hidden` box to bring a focused field above the keyboard, and nothing scrolls it back. Any native scroll offset on an element that isn't `overflow: auto/scroll` is reset; while a text field has focus it waits until focus leaves. Only `DefinitionPopup` scrolls natively on purpose; Enyo scrollers use transforms.
 
-**Toggles flipped twice (Android, likely iOS):** one tap on a Settings toggle turned it on and straight back off. `enyo.iphoneGesture.touchend` sends a synthetic click, then the browser sends its own trusted mousedown/mouseup/click, because the touch listeners are passive (fix #17). Fix #17 filtered that per widget (BasicPopup, Button, BookReader); ToggleButton had no filter. Now `webos-compat.js` puts one hook at the front of `enyo.dispatcher.features` that drops trusted mousedown/mouseup/click/dblclick within 500ms of `_lastSyntheticTime`, so Enyo never sees the duplicate. Plain DOM listeners (the PWA menu button) still get the browser's click; desktop mouse clicks never set `_lastSyntheticTime`. The older per-widget checks are now redundant but harmless.
+**Toggles flipped twice (Android, likely iOS):** one tap on a Settings toggle turned it on and straight back off. `enyo.iphoneGesture.touchend` sends a synthetic click, then the browser sends its own trusted mousedown/mouseup/click, because the touch listeners are passive (fix #17). Fix #17 filtered that per widget (BasicPopup, Button, BookReader); ToggleButton had no filter. A hook at the front of `enyo.dispatcher.features` drops a trusted mousedown/mouseup/click within 500ms of `_lastSyntheticTime`, so Enyo never sees the duplicate. Plain DOM listeners (the PWA menu button) still get the browser's click; desktop mouse clicks never set `_lastSyntheticTime`. This started in `webos-compat.js` and went upstream as the SDK's Enyo patch 0019, which also lets dblclick through; Papyrus's copy and the per-widget checks were then removed (see the note on fix #17).
 
 **Verified** on the Android emulator (WebView DevTools plus `adb shell input`): swipes in Settings in both orientations leave `visualViewport` at 0,0; the popup refits on rotation; toggles flip once per tap and save; OK, opening a book, page-turn taps, the toolbar, the Book menu and its items, and the menu button all still work. **Not verified on iOS.**
 

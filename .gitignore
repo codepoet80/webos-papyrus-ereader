@@ -9,3 +9,5 @@ cache/
 # Cordova wrapper keeps its package.json in git (pins cordova/cordova-android)
 !cordova-wrapper/package.json
 bin/
+# Enyo is fetched from webos-sdk-redux by build.sh (./build.sh enyo); never committed
+app/enyo/

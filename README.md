@@ -40,14 +40,20 @@ Once installed, the app works fully offline.
 
 ### From Source
 
+Papyrus uses the Enyo 1.0 framework from [webOS SDK Redux](https://github.com/webOSArchive/webOS-SDK-Redux), which the build fetches; it isn't in this repository. Clone the SDK beside Papyrus (or point `PAPYRUS_SDK` at a checkout elsewhere):
+
 ```bash
-# Clone the repository
+# Clone the repositories side by side
+git clone https://github.com/webOSArchive/webOS-SDK-Redux.git webos-sdk-redux
 git clone https://github.com/codepoet80/webos-papyrus-ereader.git
 cd webos-papyrus-ereader
 
 # Build and install (webOS)
-palm-package app
+./build.sh
 palm-install bin/com.palm.codepoet.papyrus_*.ipk
+
+# Or just fetch Enyo, to run app/index.html from a local web server
+./build.sh enyo
 ```
 
 ## Usage

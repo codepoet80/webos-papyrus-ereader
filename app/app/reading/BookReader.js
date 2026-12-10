@@ -540,17 +540,9 @@ enyo.kind({
 	},
 
 	handleMouseDown: function(inSender, inEvent) {
-		// On Chrome 56+ and iOS Safari 15.4+ the touchstart listener is passive
-		// so iphoneGesture's preventDefault() is a no-op.  The browser therefore
-		// fires native (isTrusted) mousedown events in addition to Enyo's synthetic
-		// ones, causing this handler to run twice — once to show overlays, once to
-		// immediately hide them.  Primary fix: skip native events that arrive within
-		// 500 ms of iphoneGesture's last touchend synthesis.  Fallback debounce
-		// (300 ms) catches any edge-case duplicates that slip past the isTrusted
-		// check (e.g. desktop browsers that mix touch and mouse).
-		if (inEvent && inEvent.isTrusted && typeof enyo !== 'undefined' && enyo.iphoneGesture && enyo.iphoneGesture._lastSyntheticTime && (Date.now() - enyo.iphoneGesture._lastSyntheticTime < 500)) {
-			return;
-		}
+		// The browser's own mousedown after a tap is dropped before dispatch by the
+		// SDK's Enyo (patch 0019). This debounce stays as a backstop for anything
+		// that still arrives twice (e.g. a device that mixes touch and mouse).
 		var now = Date.now();
 		if (this._lastMouseDownTime !== undefined && (now - this._lastMouseDownTime) < 300) {
 			return;

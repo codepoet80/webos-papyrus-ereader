@@ -3,8 +3,14 @@
 #   ./build.sh            bump build number, package webOS .ipk (default)
 #   ./build.sh android    bump build number, build Android debug .apk
 #   ./build.sh all        bump once, build both
+#   ./build.sh enyo       only refresh app/enyo from the SDK (no bump, no package)
 #   add --release         Android: signed release build (cordova-wrapper/build.json, or
 #                         PAPYRUS_BUILD_JSON=/path/outside/repo/build.json)
+#
+# Every build first fills app/enyo/ (git-ignored) with Enyo from webos-sdk-redux's latest
+# main. PAPYRUS_SDK is that repository's checkout (default ../webos-sdk-redux) and
+# PAPYRUS_SDK_REF the commit to take (default origin/main, fetched first; a branch name
+# works for trying an SDK change before it merges).
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -15,17 +21,55 @@ MAIN_FILE="app/app/Main.js"
 WRAPPER="$SCRIPT_DIR/cordova-wrapper"
 ANDROID_JAVA="17.0.13-tem"
 
-webos=0; android=0; release=""
+webos=0; android=0; release=""; enyo_only=0
 for arg in "$@"; do
     case "$arg" in
+        enyo)      enyo_only=1 ;;
         webos)     webos=1 ;;
         android)   android=1 ;;
         all)       webos=1; android=1 ;;
         --release) release="--release" ;;
-        *) echo "Unknown argument: $arg (expected webos | android | all | --release)" >&2; exit 1 ;;
+        *) echo "Unknown argument: $arg (expected enyo | webos | android | all | --release)" >&2; exit 1 ;;
     esac
 done
 [ $webos -eq 0 ] && [ $android -eq 0 ] && webos=1
+
+# ---- Enyo, from the SDK ----
+# app/enyo/ is the SDK's Enyo 1.0 (share/framework/enyo/1.0/framework), taken whole from a
+# commit with git archive, so the checkout's own branch and edits don't matter. Only what
+# Papyrus loads is kept: enyo.js, build/ and the root framework_config.json. source/ and
+# lib/ are never loaded, and g11n's phone, address, name and css data are unused (fix #27).
+# Papyrus's own changes to Enyo live in app/enyo-overrides/, never in app/enyo/.
+fetch_enyo() {
+    local sdk="${PAPYRUS_SDK:-$SCRIPT_DIR/../webos-sdk-redux}" ref="${PAPYRUS_SDK_REF:-origin/main}"
+    git -C "$sdk" rev-parse --git-dir >/dev/null 2>&1 ||
+        { echo "Error: no webos-sdk-redux checkout at $sdk (clone github.com/webOSArchive/webOS-SDK-Redux there, or set PAPYRUS_SDK)" >&2; exit 1; }
+    if [ "$ref" = "origin/main" ]; then
+        git -C "$sdk" fetch -q origin main ||
+            echo "Warning: could not fetch webos-sdk-redux; using the origin/main it last fetched" >&2
+    fi
+    local commit ver tmp
+    commit=$(git -C "$sdk" rev-parse --verify -q "$ref^{commit}") ||
+        { echo "Error: $ref not found in $sdk" >&2; exit 1; }
+    # Current is a symlink to the SDK's version folder; in git it is a blob holding that path.
+    ver=$(git -C "$sdk" cat-file -p "$commit:Current"); ver="${ver#./}"
+    tmp=$(mktemp -d)
+    git -C "$sdk" archive "$commit" "$ver/share/framework/enyo/1.0" | tar -x -C "$tmp"
+    local fw="$tmp/$ver/share/framework/enyo/1.0/framework"
+    [ -f "$fw/enyo.js" ] && [ -f "$fw/build/enyo-build.js" ] && [ -f "$fw/build/enyo-build.css" ] ||
+        { rm -rf "$tmp"; echo "Error: no Enyo build in webos-sdk-redux $commit" >&2; exit 1; }
+    rm -rf "$fw/source" "$fw/lib" "$fw"/build/g11n/{phone,address,name,css}
+    rm -f "$fw"/{appinfo.json,icon.png,index.html}
+    cp "$tmp/$ver/share/framework/enyo/1.0/NOTICE" "$fw/NOTICE"
+    printf 'webos-sdk-redux %s (%s), %s/share/framework/enyo/1.0/framework\nFetched by build.sh; do not edit. Papyrus changes go in app/enyo-overrides/.\n' \
+        "$(git -C "$sdk" rev-parse --short "$commit")" "$ref" "$ver" > "$fw/SDK-SOURCE"
+    rm -rf "$SCRIPT_DIR/app/enyo"
+    mv "$fw" "$SCRIPT_DIR/app/enyo"
+    rm -rf "$tmp"
+    echo "Enyo: webos-sdk-redux $(git -C "$sdk" rev-parse --short "$commit") ($ref)"
+}
+fetch_enyo
+[ $enyo_only -eq 1 ] && exit 0
 
 # Extract current build number from service worker
 CURRENT=$(grep -o "papyrus-v[0-9]*" "$SW_FILE" | grep -o "[0-9]*$")

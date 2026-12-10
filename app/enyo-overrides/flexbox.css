@@ -1,0 +1,19 @@
+/*
+ * Enyo's flex boxes as real CSS flexbox in a modern browser (with flexbox.js).
+ *
+ * enyo-build.css gives these boxes "display: -webkit-box". A later "display: flex" wins in
+ * any browser that has flexbox; the TouchPad's WebKit 534 doesn't know the value and keeps
+ * -webkit-box. Loaded from depends.js, so it comes after enyo-build.css.
+ */
+.enyo-hflexbox, .enyo-vflexbox {
+	display: flex;
+	box-sizing: border-box;
+}
+
+.enyo-hflexbox {
+	flex-direction: row;
+}
+
+.enyo-vflexbox {
+	flex-direction: column;
+}
