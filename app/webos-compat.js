@@ -726,6 +726,78 @@
         });
     });
 
+    // ── Native click after a synthetic tap ──────────────────────────────
+    // enyo.iphoneGesture turns every touch into Enyo mousedown/mouseup/click.
+    // Touch listeners are passive in modern browsers, so its preventDefault is
+    // ignored and the browser then sends its own (isTrusted) mousedown,
+    // mouseup and click for the same tap. Anything that toggles sees two taps:
+    // a Settings toggle flipped on, then straight back off. Fix #17 patched
+    // this per widget (BasicPopup, Button, BookReader); this drops the
+    // duplicates before Enyo dispatches them at all. Plain DOM listeners (the
+    // PWA menu button) still get the browser's click. A mouse on desktop never
+    // sets _lastSyntheticTime, so mouse clicks are untouched.
+    var _DUPLICATE_TYPES = { mousedown: 1, mouseup: 1, click: 1, dblclick: 1 };
+    enyo.dispatcher.features.unshift(function (e) {
+        var g = enyo.iphoneGesture;
+        return !!(e.isTrusted && _DUPLICATE_TYPES[e.type] && g && g._lastSyntheticTime &&
+            Date.now() - g._lastSyntheticTime < 500);
+    });
+
+    // ── Stray native scrolling ──────────────────────────────────────────
+    // Enyo 1 scrollers move their content with CSS transforms; nothing in the
+    // app is meant to scroll natively except elements styled overflow auto or
+    // scroll (the dictionary card). But the browser will still scroll an
+    // overflow:hidden box (a panel, the app root) to bring a focused field into
+    // view above the on-screen keyboard, and nothing scrolls it back: the box
+    // stays shifted, toolbars off screen, and the user can't swipe it back
+    // because it is overflow:hidden. While a text field has focus the keyboard
+    // needs the offset, so it is undone when the field loses focus; any other
+    // such offset is undone at once. (The swipe-pans-the-app bug was the
+    // viewport, not this: see the viewport meta tag in index.html.)
+    function _isTextField(el) {
+        var tag = el && el.tagName;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || (el && el.isContentEditable);
+    }
+    function _scrollsOnPurpose(el) {
+        var s = window.getComputedStyle(el);
+        return /(auto|scroll)/.test(s.overflow + ' ' + s.overflowX + ' ' + s.overflowY);
+    }
+    function _unscroll(el) {
+        if (el === document || el === document.documentElement || el === document.body) {
+            if (window.pageXOffset || window.pageYOffset) window.scrollTo(0, 0);
+            document.documentElement.scrollTop = document.documentElement.scrollLeft = 0;
+            document.body.scrollTop = document.body.scrollLeft = 0;
+            return;
+        }
+        if (el.nodeType !== 1 || _scrollsOnPurpose(el)) return;
+        if (el.scrollTop) el.scrollTop = 0;
+        if (el.scrollLeft) el.scrollLeft = 0;
+    }
+    var _shifted = [];
+    document.addEventListener('scroll', function (e) {
+        var el = e.target;
+        if (_isTextField(document.activeElement)) {
+            if (_shifted.indexOf(el) < 0) _shifted.push(el);
+            return;
+        }
+        _unscroll(el);
+    }, true);
+    document.addEventListener('focusout', function () {
+        // focusout fires before focus moves on; wait to see if it moved to
+        // another field (Tab, Next on the keyboard) before undoing anything.
+        setTimeout(function () {
+            if (_isTextField(document.activeElement)) return;
+            var list = _shifted; _shifted = [];
+            for (var i = 0; i < list.length; i++) _unscroll(list[i]);
+            _unscroll(document);
+        }, 300);
+    }, true);
+    // The keyboard closing shrinks then restores the viewport; undo any offset
+    // left behind by that too.
+    window.addEventListener('resize', function () {
+        if (!_isTextField(document.activeElement)) _unscroll(document);
+    });
+
     enyo.log('webos-compat: shims installed');
 
 }());

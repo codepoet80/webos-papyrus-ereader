@@ -955,6 +955,22 @@ The Kindle app's page curl was native (`PageCurl` in the KRF plugin), so this is
 
 **Verified** in Safari via WebDriver (slowed-down frames: single and two-page, both directions; stage removed; no page errors). On the Android emulator it was checked with `adb shell screenrecord` frame-by-frame while turns were driven over WebView DevTools (`adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`). **Not verified on real low-end Android hardware.** The stage can paint over the toolbars if a turn starts while they're showing.
 
+
+### 37. Popups Wider Than the Screen Slid the Whole App; Toggles Flipped Twice (`index.html`, `Settings.js`, `webos-compat.js`)
+
+**Symptom (Android/PWA):** swiping in Settings sometimes moved the whole app partly off screen, toolbars gone, and only a restart brought it back.
+
+**Cause:** the Settings popup was a fixed 400x560 (about 448x608 on screen), wider than a phone (360px) and taller than a phone held sideways. When content is bigger than the screen, Chrome makes the layout viewport bigger than the screen too (`innerWidth` 408 against `visualViewport.width` 360). A swipe that Enyo's scroller doesn't fully take then **pans the visual viewport** (`visualViewport.offsetTop` 92px). No element scrolls, so `overflow: hidden` doesn't stop it and the page can't undo it.
+
+**Fix, three parts:**
+1. **Viewport meta** pins the scale: `minimum-scale=1.0, maximum-scale=1.0, user-scalable=no`. The layout viewport can no longer outgrow the screen. Side effects: no pinch-zoom (the app has font controls), and iOS no longer zooms in on focused fields.
+2. **`Settings.fitToScreen()`** shrinks the popup to the window (12px margins) on open and on resize/rotate. The list gets the height the title and OK row leave (`FIXED_ROWS` 80), capped at the original 450. Measured: the popup renders 48px larger than its style width/height (border; the padding falls inside), hence `CHROME: 48`. TouchPad and desktop keep 400x560. **Any new popup must fit a 360x692 screen**: `epubPickerPopup` (500px) is only shown on webOS, so it was left alone.
+3. **Stray-scroll guard** (`webos-compat.js`, modern browsers only): the browser can scroll an `overflow:hidden` box to bring a focused field above the keyboard, and nothing scrolls it back. Any native scroll offset on an element that isn't `overflow: auto/scroll` is reset; while a text field has focus it waits until focus leaves. Only `DefinitionPopup` scrolls natively on purpose; Enyo scrollers use transforms.
+
+**Toggles flipped twice (Android, likely iOS):** one tap on a Settings toggle turned it on and straight back off. `enyo.iphoneGesture.touchend` sends a synthetic click, then the browser sends its own trusted mousedown/mouseup/click, because the touch listeners are passive (fix #17). Fix #17 filtered that per widget (BasicPopup, Button, BookReader); ToggleButton had no filter. Now `webos-compat.js` puts one hook at the front of `enyo.dispatcher.features` that drops trusted mousedown/mouseup/click/dblclick within 500ms of `_lastSyntheticTime`, so Enyo never sees the duplicate. Plain DOM listeners (the PWA menu button) still get the browser's click; desktop mouse clicks never set `_lastSyntheticTime`. The older per-widget checks are now redundant but harmless.
+
+**Verified** on the Android emulator (WebView DevTools plus `adb shell input`): swipes in Settings in both orientations leave `visualViewport` at 0,0; the popup refits on rotation; toggles flip once per tap and save; OK, opening a book, page-turn taps, the toolbar, the Book menu and its items, and the menu button all still work. **Not verified on iOS.**
+
 ---
 
 ## Implementation Status

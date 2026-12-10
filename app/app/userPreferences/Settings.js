@@ -14,7 +14,7 @@ enyo.kind({
 	components: [
 		{kind: "VFlexBox", style: "height: 100%;", components: [
 			{content: $L("Settings"), className: "loginFormTitle"},
-			{kind: "Scroller", style: "height: 450px;", components: [
+			{kind: "Scroller", name: "scroller", style: "height: 450px;", components: [
 				{kind: "VFlexBox", components: [
 					{kind: "RowGroup", components: [
 						{kind: "HFlexBox", components: [
@@ -147,9 +147,41 @@ enyo.kind({
 		this.loadSettings();
 	},
 
+	// The popup is 400x560 inside 20px padding and a 24px border: wider than a
+	// phone (360px) and taller than a phone held sideways. Anything wider than
+	// the screen also makes Chrome grow the page past the screen, so a swipe
+	// slides the whole app around. Shrink it to fit, giving the list whatever
+	// the title and OK button leave. TouchPad and desktop keep the full size.
+	FULL_WIDTH: 400,
+	FULL_HEIGHT: 560,
+	FULL_SCROLLER: 450,
+	FIXED_ROWS: 80,       // title (24) + OK row (42 + 10 margin), and a little air
+	CHROME: 48,           // border, both sides (padding falls inside the width)
+	SCREEN_MARGIN: 12,    // gap left at each screen edge
+
+	fitToScreen: function() {
+		var room = this.CHROME + 2 * this.SCREEN_MARGIN;
+		var w = Math.min(this.FULL_WIDTH, window.innerWidth - room);
+		var h = Math.min(this.FULL_HEIGHT, window.innerHeight - room);
+		var scroller = Math.max(80, Math.min(this.FULL_SCROLLER, h - this.FIXED_ROWS));
+		this.applyStyle("width", w + "px");
+		this.applyStyle("height", h + "px");
+		this.$.scroller.applyStyle("height", scroller + "px");
+	},
+
 	openAtCenter: function() {
+		this.fitToScreen();
 		this.inherited(arguments);
+		this.$.scroller.resized();
 		this.loadSettings();
+	},
+
+	resizeHandler: function() {
+		if (this.isOpen) {
+			this.fitToScreen();
+			this.$.scroller.resized();
+		}
+		this.inherited(arguments);
 	},
 
 	loadSettings: function() {

@@ -3,7 +3,11 @@
 <head>
 	<title>Papyrus eReader</title>
 	<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<!-- Scale pinned to 1: a popup wider than a phone (Settings is ~490px) makes
+	     Chrome grow the layout viewport past the screen, and a stray swipe then
+	     pans the whole app off screen with no way back. Also stops iOS zooming
+	     in on focused text fields. The app has its own font-size controls. -->
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
 
 	<!-- PWA / installability -->
 	<link rel="manifest" href="manifest.json">
