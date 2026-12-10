@@ -88,12 +88,12 @@ The app is fully functional and ready for community testing.
 ## Quick Start Commands
 
 ```bash
-# Bump build number + package webOS .ipk (preferred)
+# Bump build number + package webOS .ipk into bin/ (preferred)
 cd /Users/jonwise/Projects/webos-papyrus-ereader
 ./build.sh
 
 # Install and launch after packaging
-palm-install com.palm.codepoet.papyrus_*.ipk && palm-launch com.palm.codepoet.papyrus
+palm-install bin/com.palm.codepoet.papyrus_*.ipk && palm-launch com.palm.codepoet.papyrus
 
 # View device logs (for debugging)
 palm-log -f com.palm.codepoet.papyrus

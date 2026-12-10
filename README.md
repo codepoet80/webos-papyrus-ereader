@@ -35,7 +35,7 @@ Once installed, the app works fully offline.
 1. Download the latest `.ipk` from the App Museum: https://appcatalog.webosarchive.org/app/PapyruseReader
 2. Install via webOS Quick Install or `palm-install`:
    ```bash
-   palm-install com.palm.codepoet.papyrus_*.ipk
+   palm-install bin/com.palm.codepoet.papyrus_*.ipk
    ```
 
 ### From Source
@@ -47,7 +47,7 @@ cd webos-papyrus-ereader
 
 # Build and install (webOS)
 palm-package app
-palm-install com.palm.codepoet.papyrus_*.ipk
+palm-install bin/com.palm.codepoet.papyrus_*.ipk
 ```
 
 ## Usage

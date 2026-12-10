@@ -48,9 +48,10 @@ echo "Updated $SW_FILE and $MAIN_FILE"
 if [ $webos -eq 1 ]; then
     # Package the webOS app
     echo "Packaging webOS app..."
-    palm-package app
+    mkdir -p "$SCRIPT_DIR/bin"
+    palm-package -o "$SCRIPT_DIR/bin" app
 
-    IPK=$(ls -t com.palm.codepoet.papyrus_*.ipk 2>/dev/null | head -1)
+    IPK=$(ls -t "$SCRIPT_DIR"/bin/com.palm.codepoet.papyrus_*.ipk 2>/dev/null | head -1)
     if [ -n "$IPK" ]; then
         echo "Built: $IPK"
     else
