@@ -2,7 +2,9 @@
 # Usage:
 #   ./build.sh            bump build number, package webOS .ipk (default)
 #   ./build.sh android    bump build number, build Android debug .apk
-#   ./build.sh all        bump once, build both
+#   ./build.sh web        bump build number, build the PWA site: bin/papyrus-web/ (upload its
+#                         contents to the web server) and bin/papyrus-<version>-v<build>-web.zip
+#   ./build.sh all        bump once, build webOS, Android and web
 #   ./build.sh enyo       only refresh app/enyo from the SDK (no bump, no package)
 #   add --release         Android: signed release build (cordova-wrapper/build.json, or
 #                         PAPYRUS_BUILD_JSON=/path/outside/repo/build.json)
@@ -21,18 +23,19 @@ MAIN_FILE="app/app/Main.js"
 WRAPPER="$SCRIPT_DIR/cordova-wrapper"
 ANDROID_JAVA="17.0.13-tem"
 
-webos=0; android=0; release=""; enyo_only=0
+webos=0; android=0; web=0; release=""; enyo_only=0
 for arg in "$@"; do
     case "$arg" in
         enyo)      enyo_only=1 ;;
         webos)     webos=1 ;;
         android)   android=1 ;;
-        all)       webos=1; android=1 ;;
+        web)       web=1 ;;
+        all)       webos=1; android=1; web=1 ;;
         --release) release="--release" ;;
-        *) echo "Unknown argument: $arg (expected enyo | webos | android | all | --release)" >&2; exit 1 ;;
+        *) echo "Unknown argument: $arg (expected enyo | webos | android | web | all | --release)" >&2; exit 1 ;;
     esac
 done
-[ $webos -eq 0 ] && [ $android -eq 0 ] && webos=1
+[ $webos -eq 0 ] && [ $android -eq 0 ] && [ $web -eq 0 ] && webos=1
 
 # ---- Enyo, from the SDK ----
 # app/enyo/ is the SDK's Enyo 1.0 (share/framework/enyo/1.0/framework), taken whole from a
@@ -88,6 +91,25 @@ sed -i '' "s/papyrus-v${CURRENT}/papyrus-v${NEXT}/g" "$SW_FILE"
 sed -i '' "s/(build v${CURRENT})/(build v${NEXT})/g" "$MAIN_FILE"
 
 echo "Updated $SW_FILE and $MAIN_FILE"
+
+if [ $web -eq 1 ]; then
+    # The PWA site, from the working tree (so it has this build's number and the Enyo just
+    # fetched, which git archive would leave out): app/ plus the homepage, the dictionary
+    # proxy and the catalog icon. Upload the contents of bin/papyrus-web/ to the server.
+    WEB_VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' app/appinfo.json | head -1)
+    WEB="$SCRIPT_DIR/bin/papyrus-web"
+    echo "Building web site..."
+    mkdir -p "$SCRIPT_DIR/bin"
+    rm -rf "$WEB" "$SCRIPT_DIR/bin/papyrus-$WEB_VERSION-v$NEXT-web.zip"
+    mkdir -p "$WEB/meta/1005822"
+    cp -R app "$WEB/app"
+    cp index.php dictionary.php hero.png "$WEB/"
+    cp meta/1005822/icon.png "$WEB/meta/1005822/"
+    find "$WEB" -name .DS_Store -delete
+    [ -f "$WEB/app/enyo/build/enyo-build.js" ] || { echo "Error: web build has no Enyo" >&2; exit 1; }
+    (cd "$SCRIPT_DIR/bin" && zip -qrX "papyrus-$WEB_VERSION-v$NEXT-web.zip" papyrus-web)
+    echo "Built: $WEB/ and bin/papyrus-$WEB_VERSION-v$NEXT-web.zip"
+fi
 
 if [ $webos -eq 1 ]; then
     # Package the webOS app

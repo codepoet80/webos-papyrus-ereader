@@ -117,8 +117,11 @@ printf 'initctl restart LunaSysMgr\nexit\n' | novacom open tty://
 # Manual package (skips build number bump; run ./build.sh enyo first)
 palm-package -o bin app
 
+# PWA site: bin/papyrus-web/ (sftp its CONTENTS to the server folder) + bin/papyrus-<ver>-v<build>-web.zip
+./build.sh web
+
 # Android (Cordova wrapper in cordova-wrapper/; output in bin/)
-./build.sh android            # debug APK; `./build.sh all` = webOS + Android, one bump
+./build.sh android            # debug APK; `./build.sh all` = webOS + Android + web, one bump
 adb install -r bin/papyrus-*-debug.apk
 # Debug the WebView: chrome://inspect/#devices while the app is running
 ```
@@ -130,12 +133,12 @@ Android notes: `build.sh android` switches to JDK 17 (sdkman `17.0.13-tem`), cop
    **TouchPad smoke test:** required for the first release on the SDK's Enyo (the next one after 1.7.1); after that, an occasional check, not a release gate. Install the `.ipk`, restart Luna, and check the library, Settings, opening a book, page turns and the Book menu.
 2. Write a temporary `build.json` outside the repo (`{"android":{"release":{keystore, storePassword, alias:"upload", password, keystoreType:"pkcs12", packageType:"apk"}}}`). Run `PAPYRUS_BUILD_JSON=<it> ./build.sh all --release`, then delete it. `cordova-wrapper/build.json` is git-ignored as a backstop.
 3. `apksigner verify --print-certs` must show the pinned SHA-256.
-4. Create a GitHub release attaching the APK and the `.ipk`. The notes are the running changelog: append one line, and keep the CRLF line endings the earlier entries use.
+4. Create a GitHub release attaching the APK, the `.ipk` and the web zip. The notes are the running changelog: append one line, and keep the CRLF line endings the earlier entries use.
 5. Publishing to F-Droid happens on the machine holding the repo's own key: `python3 -I fetch-new.py org.webosarchive.papyrus`, then upload `repo/` and `archive/` (see that repo's MAINTAINING.md).
 
 Debug and release builds have different keys, so switching between them on a device means uninstalling first (which loses the library).
 
-`build.sh` first fills `app/enyo/` from the SDK (see "Enyo comes from the SDK" below), then increments the build number in `app/serviceworker.js` (CACHE_NAME) and `app/app/Main.js` (About dialog string) in lockstep, then runs `palm-package`. Anything that ships `app/` (the PWA deploy, a web zip) needs `app/enyo/` filled first: without it the app is a blank page.
+`build.sh` first fills `app/enyo/` from the SDK (see "Enyo comes from the SDK" below), then increments the build number in `app/serviceworker.js` (CACHE_NAME) and `app/app/Main.js` (About dialog string) in lockstep, then runs `palm-package`. Anything that ships `app/` needs `app/enyo/` filled first: without it the app is a blank page. So the PWA deploy is `./build.sh web` (or `all`), then sftp the contents of `bin/papyrus-web/` (`app/`, `index.php`, `dictionary.php`, `hero.png`, `meta/1005822/icon.png`) to the server. Don't make the site or the web zip with `git archive` any more: it leaves out `app/enyo/`.
 
 ### Enyo comes from the SDK
 
