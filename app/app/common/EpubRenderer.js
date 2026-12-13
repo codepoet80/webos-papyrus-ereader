@@ -462,8 +462,24 @@ enyo.kind({
 	 */
 	composeSpread: function(leftHtml, rightHtml) {
 		var w = this.spreadPageWidth;
-		return '<div class="epub-spread-page epub-spread-left" style="width:' + w + 'px">' + leftHtml + '</div>' +
-		       '<div class="epub-spread-page epub-spread-right" style="width:' + w + 'px">' + (rightHtml || "") + '</div>';
+		return '<div class="epub-spread-page epub-spread-left" style="width:' + w + 'px">' + this._balanceHtml(leftHtml) + '</div>' +
+		       '<div class="epub-spread-page epub-spread-right" style="width:' + w + 'px">' + this._balanceHtml(rightHtml) + '</div>';
+	},
+
+	/**
+	 * A page is a byte range cut out of the book, and the book's own <div>
+	 * and <hN> tags pass through to it (EpubReader keeps them), so a page can
+	 * end inside an unclosed <div> or start with a stray </div> - typically
+	 * at a chapter boundary.  Alone in the container that's harmless, but
+	 * glued into a spread string it nests the right half inside the left or
+	 * closes the left early, piling both pages onto one.  Parsing each page
+	 * on its own closes what's open and drops what's stray.
+	 */
+	_balanceHtml: function(html) {
+		if (!html) return "";
+		var d = document.createElement("div");
+		d.innerHTML = html;
+		return d.innerHTML;
 	},
 
 	// ----------------------------------------
