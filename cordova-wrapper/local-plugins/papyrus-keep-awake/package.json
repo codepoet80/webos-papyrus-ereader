@@ -1,0 +1,11 @@
+{
+  "name": "papyrus-keep-awake",
+  "version": "1.0.0",
+  "description": "Keeps the screen on (FLAG_KEEP_SCREEN_ON). Android WebView has no navigator.wakeLock.",
+  "private": true,
+  "license": "BSD-3-Clause",
+  "cordova": {
+    "id": "papyrus-keep-awake",
+    "platforms": ["android"]
+  }
+}

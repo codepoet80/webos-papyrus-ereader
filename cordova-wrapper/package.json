@@ -7,11 +7,15 @@
   "license": "BSD-3-Clause",
   "devDependencies": {
     "cordova": "^13.0.0",
-    "cordova-android": "^14.0.1"
+    "cordova-android": "^14.0.1",
+    "papyrus-keep-awake": "file:local-plugins/papyrus-keep-awake"
   },
   "cordova": {
     "platforms": [
       "android"
-    ]
+    ],
+    "plugins": {
+      "papyrus-keep-awake": {}
+    }
   }
 }

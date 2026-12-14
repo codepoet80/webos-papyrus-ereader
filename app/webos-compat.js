@@ -53,27 +53,69 @@
 
     // --- Screen Wake Lock (replaces blockScreenTimeout) ----------------------
 
+    // Android (Cordova): the local papyrus-keep-awake plugin sets
+    // FLAG_KEEP_SCREEN_ON on the window. Android keeps that flag across
+    // background/foreground on its own. navigator.wakeLock is not used there:
+    // it depends on the device's Android System WebView version, and the lock
+    // is dropped every time the app is hidden.
+    //
+    // Browsers: the wake lock is released whenever the page is hidden (app
+    // switch, screen off), so it is requested again on visibilitychange for as
+    // long as the app still wants it (_wantAwake).
+
     var _wakeLock = null;
+    var _wakeLockPending = false;
+    var _wantAwake = false;
+
+    function requestWakeLock() {
+        if (window.PapyrusKeepAwake) return;   // Android: the plugin handles it
+        if (!navigator.wakeLock || _wakeLock || _wakeLockPending) return;
+        if (document.visibilityState && document.visibilityState !== 'visible') return;
+        _wakeLockPending = true;
+        navigator.wakeLock.request('screen')
+            .then(function (lock) {
+                _wakeLockPending = false;
+                if (!_wantAwake) { lock.release().catch(function () {}); return; }
+                _wakeLock = lock;
+                lock.addEventListener('release', function () {
+                    if (_wakeLock === lock) _wakeLock = null;
+                });
+                enyo.log('webos-compat: screen wake lock acquired');
+            })
+            .catch(function (e) {
+                _wakeLockPending = false;
+                enyo.warn('webos-compat: wake lock request failed: ' + e);
+            });
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (_wantAwake && document.visibilityState === 'visible') requestWakeLock();
+    });
+
+    // Cordova attaches plugins asynchronously; a call made before that (e.g.
+    // the app relaunching straight into a book) is applied once they're ready.
+    document.addEventListener('deviceready', function () {
+        if (!_wantAwake || !window.PapyrusKeepAwake) return;
+        window.PapyrusKeepAwake.set(true);
+        if (_wakeLock) { _wakeLock.release().catch(function () {}); _wakeLock = null; }
+    });
 
     enyo.windows.setWindowProperties = function (win, props) {
         if (!props || typeof props.blockScreenTimeout === 'undefined') return;
 
-        if (props.blockScreenTimeout) {
-            if (navigator.wakeLock && !_wakeLock) {
-                navigator.wakeLock.request('screen')
-                    .then(function (lock) {
-                        _wakeLock = lock;
-                        // Re-acquire if the page visibility API releases it automatically
-                        _wakeLock.addEventListener('release', function () {
-                            _wakeLock = null;
-                        });
-                        enyo.log('webos-compat: screen wake lock acquired');
-                    })
-                    .catch(function (e) {
-                        enyo.warn('webos-compat: wake lock request failed: ' + e);
-                    });
-            }
+        _wantAwake = !!props.blockScreenTimeout;
+
+        if (window.PapyrusKeepAwake) {
+            window.PapyrusKeepAwake.set(_wantAwake, null, function (e) {
+                enyo.warn('webos-compat: keep-awake plugin failed: ' + e);
+            });
+        }
+
+        if (_wantAwake) {
+            requestWakeLock();
         } else {
+            // Release a web lock even on Android: one may have been taken
+            // before the plugin attached.
             if (_wakeLock) {
                 _wakeLock.release()
                     .then(function () {

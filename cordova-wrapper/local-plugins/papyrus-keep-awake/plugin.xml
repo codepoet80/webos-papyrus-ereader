@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin xmlns="http://apache.org/cordova/ns/plugins/1.0" id="papyrus-keep-awake" version="1.0.0">
+    <name>PapyrusKeepAwake</name>
+    <description>Keeps the screen on while reading. Android WebView has no navigator.wakeLock.</description>
+    <license>BSD-3-Clause</license>
+
+    <js-module src="www/keepawake.js" name="KeepAwake">
+        <clobbers target="PapyrusKeepAwake" />
+    </js-module>
+
+    <platform name="android">
+        <config-file target="res/xml/config.xml" parent="/*">
+            <feature name="PapyrusKeepAwake">
+                <param name="android-package" value="org.webosarchive.papyrus.keepawake.KeepAwake" />
+            </feature>
+        </config-file>
+        <source-file src="src/android/KeepAwake.java" target-dir="src/org/webosarchive/papyrus/keepawake" />
+    </platform>
+</plugin>
