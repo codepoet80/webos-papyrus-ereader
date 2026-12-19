@@ -262,16 +262,17 @@ HTMLBook.prototype.readFromReader = function(currPos, openTags, isRecursiveCall)
 	//Land this read exactly on a chapter boundary (raw markup-byte space -
 	//see reader.offsets) WHEN one falls within normal chunkSize reach, so
 	//we can detect a clean crossing below without any extra parsing pass.
-	//Reads still take the FURTHEST reachable boundary, not the nearest one:
-	//several small chapters (a cover page, a title page, a two-line "part"
-	//divider, ...) get batched into one read+DB-write exactly as before,
-	//instead of each paying its own full read/parse/write round-trip -
-	//that per-chapter fragmentation was a real, measured import slowdown
-	//(see fix #19's import-pipeline performance warning). Only the
-	//boundary at the END of each read's batch is captured precisely; any
-	//boundary swallowed mid-batch (only possible between very small,
-	//already-adjacent chapters) doesn't get its own forced page break, a
-	//low-cost trade next to the fragmentation cost of always breaking here.
+	//Reads stop at the NEAREST reachable boundary. Only a boundary that
+	//ends a read can be recorded, so taking the furthest one (as this
+	//once did, to batch small files into one read) silently swallowed
+	//every boundary in between: the cover, title, copyright and dedication
+	//pages ran together, "Part One" dividers ran on from the previous
+	//chapter, and a short chapter following a read that ended mid-chapter
+	//lost its break too (Pantheon's Part Two ch. 20). Stopping at each
+	//boundary costs one extra chunk per short file; buffer writes are
+	//batched (flushPendingWrites), so DB transactions don't grow with it.
+	//The fragmentation cost the old batching avoided was measured before
+	//the concatArray fix (fix #33), when every step was far dearer.
 	//A chunk that lands inside one large chapter (the common case) is
 	//completely unaffected - no boundary is reachable, so it just gets the
 	//normal chunkSize as before.
@@ -283,7 +284,8 @@ HTMLBook.prototype.readFromReader = function(currPos, openTags, isRecursiveCall)
 			var boundary = this.reader.offsets[ci].start;
 			if (boundary <= currPos) continue;
 			if (boundary > maxReach) break; //offsets are sorted ascending
-			chapterBoundaryReached = boundary; //keep the furthest reachable one
+			chapterBoundaryReached = boundary; //the nearest one: stop here
+			break;
 		}
 		if (chapterBoundaryReached > 0) {
 			reqLen = Math.max(1, chapterBoundaryReached - currPos);
